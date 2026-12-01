@@ -31,9 +31,9 @@ export async function GET(request: NextRequest) {
 
   const prevMonth = previousMonth(month);
 
-  const [allMovimientos, pagos] = await Promise.all([
+  const [movimientos, pagos] = await Promise.all([
     prisma.movimientoFinanciero.findMany({
-      where: { adminId: session.adminId },
+      where: { adminId: session.adminId, OR: [{ date: { startsWith: month } }, { date: { startsWith: prevMonth } }] },
       orderBy: [{ date: "desc" }],
     }),
     prisma.pagoArancel.findMany({
@@ -41,10 +41,6 @@ export async function GET(request: NextRequest) {
       include: { tipoArancel: true },
     }),
   ]);
-
-  // "date" es "YYYY-MM-DD", acá necesitamos justo estos dos meses puntuales — más simple
-  // filtrar en JS que armar un OR de dos startsWith en el where.
-  const movimientos = allMovimientos.filter((m) => m.date.startsWith(month) || m.date.startsWith(prevMonth));
 
   return NextResponse.json({ month, prevMonth, movimientos, pagos });
 }

@@ -96,7 +96,6 @@ export function EncuentroGalleryClient() {
             <MediaGrid
               items={items}
               thumbUrl={thumbUrl}
-              fullUrl={fullUrl}
               onOpenIndex={(index) => setOpenIndex(index)}
             />
             {hasMore && (

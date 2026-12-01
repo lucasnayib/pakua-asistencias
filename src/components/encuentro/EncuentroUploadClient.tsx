@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { EncuentroHeader } from "./EncuentroHeader";
 import { EncuentroPrivacyNotice } from "./EncuentroPrivacyNotice";
@@ -40,6 +40,49 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Qué se guarda en localStorage de subidas sin terminar — no el archivo en sí (el navegador no
+// puede retener eso entre recargas), solo lo necesario para reconocer el archivo si la persona
+// lo vuelve a elegir y seguir desde la parte que falta en vez de mandarlo todo de nuevo.
+type StoredSession = {
+  sessionId: string;
+  fileName: string;
+  fileSize: number;
+  totalChunks: number;
+  startedAt: number;
+};
+
+const STORAGE_KEY = "encuentro-upload-pending-sessions";
+// Mismo criterio que sweepStaleUploadSessions del lado del servidor: pasadas las 24hs esa
+// sesión ya se borró allá, así que no tiene sentido seguir ofreciendo reanudarla acá.
+const STORAGE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+function loadStoredSessions(): StoredSession[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as StoredSession[]) : [];
+    return parsed.filter((s) => Date.now() - s.startedAt < STORAGE_MAX_AGE_MS);
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredSessions(sessions: StoredSession[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+  } catch {
+    // localStorage puede no estar disponible (navegación privada, cuota llena) — no es crítico,
+    // la subida en sí sigue funcionando, solo no se podría reanudar tras cerrar la página.
+  }
+}
+
+function upsertStoredSession(session: StoredSession): void {
+  saveStoredSessions([...loadStoredSessions().filter((s) => s.sessionId !== session.sessionId), session]);
+}
+
+function removeStoredSession(sessionId: string): void {
+  saveStoredSessions(loadStoredSessions().filter((s) => s.sessionId !== sessionId));
+}
+
 async function uploadChunkWithRetry(sessionId: string, index: number, blob: Blob): Promise<void> {
   const buffer = await blob.arrayBuffer();
   const hash = await sha256Hex(buffer);
@@ -69,7 +112,15 @@ export function EncuentroUploadClient() {
   const [items, setItems] = useState<UploadItem[]>([]);
   const [allDone, setAllDone] = useState(false);
   const [listOpen, setListOpen] = useState(false);
+  const [pendingResumable, setPendingResumable] = useState<StoredSession[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Si quedaron subidas sin terminar de una visita anterior (se cerró la página, se quedó sin
+  // batería, etc.), avisa acá para que la persona vuelva a elegir esos mismos archivos — ver
+  // handleFilesSelected, que los reconoce y retoma en vez de volver a subirlos enteros.
+  useEffect(() => {
+    setPendingResumable(loadStoredSessions());
+  }, []);
 
   function updateItem(localId: string, patch: Partial<UploadItem>) {
     setItems((current) => current.map((item) => (item.localId === localId ? { ...item, ...patch } : item)));
@@ -94,6 +145,13 @@ export function EncuentroUploadClient() {
         sessionId = data.sessionId;
         totalChunks = data.totalChunks;
         updateItem(item.localId, { sessionId, totalChunks, uploadedChunks: 0 });
+        upsertStoredSession({
+          sessionId: sessionId!,
+          fileName: item.file.name,
+          fileSize: item.file.size,
+          totalChunks,
+          startedAt: Date.now(),
+        });
       }
 
       const chunkSize = Math.ceil(item.file.size / totalChunks);
@@ -105,6 +163,7 @@ export function EncuentroUploadClient() {
       }
 
       updateItem(item.localId, { status: "done" });
+      removeStoredSession(sessionId!);
     } catch (error) {
       updateItem(item.localId, {
         status: "retry-needed",
@@ -113,12 +172,15 @@ export function EncuentroUploadClient() {
     }
   }
 
-  async function retryItem(item: UploadItem) {
+  // Punto único de entrada para "subir este ítem": si no tiene sessionId todavía arranca de
+  // cero (uploadOne se encarga); si ya tiene uno (reintento manual, o retomado tras volver a
+  // elegir el archivo después de cerrar la página — ver handleFilesSelected) le pregunta al
+  // servidor qué partes ya tiene antes de reenviar nada.
+  async function resumeOrStart(item: UploadItem) {
     if (!item.sessionId) {
       await uploadOne(item);
       return;
     }
-    // Pregunta al servidor qué partes ya tiene, en vez de reenviar todo desde cero.
     try {
       const res = await fetch(`/api/encuentro/upload/${item.sessionId}/status`);
       const data = await res.json().catch(() => null);
@@ -128,6 +190,7 @@ export function EncuentroUploadClient() {
       }
       if (data.complete) {
         updateItem(item.localId, { status: "done", uploadedChunks: item.totalChunks });
+        removeStoredSession(item.sessionId);
         return;
       }
       const existing: number[] = data.existingChunks ?? [];
@@ -145,26 +208,57 @@ export function EncuentroUploadClient() {
       while (cursor < queue.length) {
         const item = queue[cursor];
         cursor += 1;
-        await uploadOne(item);
+        await resumeOrStart(item);
       }
     }
     await Promise.all(Array.from({ length: Math.min(CONCURRENT_FILES, queue.length) }, worker));
     setAllDone(true);
   }
 
-  function handleFilesSelected(fileList: FileList | null) {
+  async function handleFilesSelected(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
-    const newItems: UploadItem[] = Array.from(fileList).map((file, index) => ({
-      localId: `${Date.now()}-${index}-${file.name}`,
-      file,
-      status: "queued",
-      sessionId: null,
-      totalChunks: 0,
-      uploadedChunks: 0,
-      error: null,
-    }));
+    const stored = loadStoredSessions();
+
+    const newItems: UploadItem[] = await Promise.all(
+      Array.from(fileList).map(async (file, index) => {
+        const base: UploadItem = {
+          localId: `${Date.now()}-${index}-${file.name}`,
+          file,
+          status: "queued",
+          sessionId: null,
+          totalChunks: 0,
+          uploadedChunks: 0,
+          error: null,
+        };
+
+        // ¿Coincide con una subida sin terminar? Nombre y tamaño son la primera pista; antes
+        // de confiar en eso, se compara el hash de la primera parte ya subida contra la misma
+        // porción del archivo recién elegido — así dos archivos distintos que por casualidad
+        // pesen y se llamen igual no terminan mezclados en un mismo ensamblado.
+        const match = stored.find((s) => s.fileName === file.name && s.fileSize === file.size);
+        if (!match) return base;
+
+        try {
+          const res = await fetch(`/api/encuentro/upload/${match.sessionId}/status`);
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data) return base;
+
+          if (data.firstChunkSha256) {
+            const chunkSize = Math.ceil(file.size / match.totalChunks);
+            const localHash = await sha256Hex(await file.slice(0, chunkSize).arrayBuffer());
+            if (localHash !== data.firstChunkSha256) return base;
+          }
+
+          return { ...base, sessionId: match.sessionId, totalChunks: match.totalChunks };
+        } catch {
+          return base;
+        }
+      })
+    );
+
     setAllDone(false);
     setItems((current) => [...current, ...newItems]);
+    setPendingResumable((current) => current.filter((s) => !newItems.some((i) => i.sessionId === s.sessionId)));
     runQueue(newItems);
   }
 
@@ -191,6 +285,19 @@ export function EncuentroUploadClient() {
         </div>
 
         <EncuentroPrivacyNotice />
+
+        {pendingResumable.length > 0 && items.length === 0 && (
+          <div className="rounded-xl border border-warning/40 bg-warning/5 p-4 text-sm">
+            <p className="font-medium">
+              Tenías {pendingResumable.length} archivo{pendingResumable.length === 1 ? "" : "s"} sin terminar de
+              subir
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              Elegí {pendingResumable.length === 1 ? "ese mismo archivo" : "esos mismos archivos"} de nuevo para
+              seguir donde quedaste, sin perder lo que ya se subió: {pendingResumable.map((s) => s.fileName).join(", ")}.
+            </p>
+          </div>
+        )}
 
         <input
           ref={fileInputRef}
@@ -271,7 +378,7 @@ export function EncuentroUploadClient() {
                           <button
                             type="button"
                             className="shrink-0 text-xs font-medium text-accent hover:underline"
-                            onClick={() => retryItem(item)}
+                            onClick={() => resumeOrStart(item)}
                           >
                             Reintentar
                           </button>

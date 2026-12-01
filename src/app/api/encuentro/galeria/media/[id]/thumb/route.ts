@@ -14,7 +14,7 @@ export async function GET(request: NextRequest, { params }: Params) {
 
   const { id } = await params;
   const meta = await findMediaMeta(EVENTO_APROBADOS_DIR, id);
-  if (!meta || meta.kind !== "photo") {
+  if (!meta) {
     return NextResponse.json({ error: "No encontrado" }, { status: 404 });
   }
 

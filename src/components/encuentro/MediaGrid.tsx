@@ -1,27 +1,52 @@
 "use client";
 
+import { useState } from "react";
+
 export type MediaGridItem = { id: string; kind: "photo" | "video" };
 
 type MediaGridProps = {
   items: MediaGridItem[];
   thumbUrl: (id: string) => string;
-  fullUrl: (id: string) => string;
   selectable?: boolean;
   selectedIds?: Set<string>;
   onToggleSelect?: (id: string) => void;
   onOpenIndex?: (index: number) => void;
 };
 
+// La miniatura de video se genera recién al aprobar (ver encuentro-video-transcode.ts), así que
+// un video pendiente —o uno aprobado cuya conversión haya fallado— todavía no tiene una: cae acá
+// a un ícono simple en vez de un <img> roto.
+function VideoPlaceholder() {
+  return (
+    <div className="flex h-full w-full items-center justify-center bg-surface-2 text-muted-foreground">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+        <rect width="18" height="14" x="3" y="5" rx="2" />
+        <path d="m10 9 5 3-5 3Z" fill="currentColor" stroke="none" />
+      </svg>
+    </div>
+  );
+}
+
+function Tile({ item, thumbUrl }: { item: MediaGridItem; thumbUrl: (id: string) => string }) {
+  const [broken, setBroken] = useState(false);
+  if (broken) return <VideoPlaceholder />;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- tamaño dinámico, mismo criterio que PhotoLightbox
+    <img src={thumbUrl(item.id)} alt="" className="h-full w-full object-cover" loading="lazy" onError={() => setBroken(true)} />
+  );
+}
+
 /**
  * Grilla tipo mosaico compartida por la galería pública y las dos grillas del panel
- * (pendientes/aprobados). Las fotos usan la miniatura liviana (sharp); los videos no tienen
- * una miniatura generada — usan <video preload="metadata">, que trae solo el primer frame +
- * metadata vía un Range chico (ver src/lib/encuentro-media.ts), sin descargar el video entero.
+ * (pendientes/aprobados). Fotos y videos usan por igual la miniatura liviana (sharp para
+ * fotos, ffmpeg para videos aprobados): antes el video ponía un <video preload="metadata">
+ * directo acá, y con varios a la vista el navegador tenía que inicializar varios reproductores
+ * a la vez en vez de cargar imágenes chicas — eso era lo que hacía lenta la carga de la grilla.
+ * El <video> real queda solo para el visor a pantalla completa (MediaLightbox).
  */
 export function MediaGrid({
   items,
   thumbUrl,
-  fullUrl,
   selectable = false,
   selectedIds,
   onToggleSelect,
@@ -51,18 +76,7 @@ export function MediaGrid({
               onClick={() => onOpenIndex?.(index)}
               aria-label="Ver en grande"
             >
-              {item.kind === "photo" ? (
-                // eslint-disable-next-line @next/next/no-img-element -- tamaño dinámico, mismo criterio que PhotoLightbox
-                <img src={thumbUrl(item.id)} alt="" className="h-full w-full object-cover" loading="lazy" />
-              ) : (
-                <video
-                  src={fullUrl(item.id)}
-                  preload="metadata"
-                  muted
-                  playsInline
-                  className="h-full w-full object-cover"
-                />
-              )}
+              <Tile item={item} thumbUrl={thumbUrl} />
               {item.kind === "video" && (
                 <span className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white">
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">

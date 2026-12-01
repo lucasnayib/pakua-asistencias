@@ -60,6 +60,19 @@ export async function writeSessionChunk(sessionId: string, index: number, buffer
   await writeFile(path.join(sessionDir(sessionId), `chunk.${index}`), buffer);
 }
 
+/** Hash de la primera parte ya recibida (si existe) — lo expone /status para que el cliente,
+ * antes de reanudar una subida tras volver a elegir el archivo (ver EncuentroUploadClient),
+ * pueda confirmar que es el mismo archivo y no uno distinto que por casualidad coincide en
+ * nombre y tamaño. Sin esto, reanudar con el archivo equivocado mezclaría sus bytes. */
+export async function getFirstChunkHash(sessionId: string): Promise<string | null> {
+  try {
+    const buf = await readFile(path.join(sessionDir(sessionId), "chunk.0"));
+    return createHash("sha256").update(buf).digest("hex");
+  } catch {
+    return null;
+  }
+}
+
 /** ¿Ya existe un archivo final (pendientes/<id>.*) para esta sesión? Cubre la carrera de
  * "se cortó la conexión justo cuando ya había terminado de ensamblar". */
 export async function isSessionAlreadyAssembled(meta: EncuentroUploadSessionMeta): Promise<boolean> {

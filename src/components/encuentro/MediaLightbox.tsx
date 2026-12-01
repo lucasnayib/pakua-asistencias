@@ -7,6 +7,27 @@ import type { MediaGridItem } from "./MediaGrid";
 const CLOSE_ANIMATION_MS = 140;
 const SWIPE_THRESHOLD_PX = 50;
 
+// Para nombrar el archivo al descargar/compartir — el mime ya viene correcto desde el servidor
+// (ver streamMediaFile), así que alcanza con mapearlo a una extensión conocida.
+const EXTENSION_BY_MIME: Record<string, string> = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+  "image/gif": ".gif",
+  "image/heic": ".heic",
+  "image/heif": ".heif",
+  "video/mp4": ".mp4",
+  "video/quicktime": ".mov",
+  "video/webm": ".webm",
+  "video/3gpp": ".3gp",
+  "video/x-m4v": ".m4v",
+};
+
+type ShareNavigator = Navigator & {
+  share?: (data: { files: File[] }) => Promise<void>;
+  canShare?: (data: { files: File[] }) => boolean;
+};
+
 type MediaLightboxProps = {
   items: MediaGridItem[];
   index: number | null;
@@ -34,12 +55,14 @@ type MediaLightboxProps = {
  */
 export function MediaLightbox({ items, index, fullUrl, onClose, onNavigate }: MediaLightboxProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
   const dragAxisLocked = useRef<"horizontal" | "vertical" | null>(null);
   const [lastIndex, setLastIndex] = useState<number | null>(null);
   const [dragX, setDragX] = useState(0);
   const [dragging, setDragging] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   const open = index !== null;
   const displayIndex = index ?? lastIndex;
@@ -63,6 +86,10 @@ export function MediaLightbox({ items, index, fullUrl, onClose, onNavigate }: Me
       return;
     }
     if (!dialog.open) return;
+    // dialog.close() no pausa por sí solo lo que haya adentro: el <dialog> sigue montado
+    // (ver el comentario de arriba del componente) mostrando el último video mientras dura la
+    // animación de salida, así que sin esto el audio seguía sonando después de cerrar.
+    videoRef.current?.pause();
     dialog.classList.add("modal-exit");
     const timer = setTimeout(() => {
       dialog.close();
@@ -114,6 +141,41 @@ export function MediaLightbox({ items, index, fullUrl, onClose, onNavigate }: Me
     setDragX(atEdge ? deltaX / 3 : deltaX);
   }
 
+  // En mobile (el dispositivo principal acá) intenta el share nativo con el archivo, que en
+  // iOS/Android abre el mismo panel que "Guardar en Fotos"/"Guardar imagen" — fetch primero
+  // porque navigator.share solo acepta File, no una URL. Si el navegador no soporta compartir
+  // archivos, o el usuario cancela, cae a una descarga directa (lo que ya hace cualquier
+  // navegador de escritorio con un link `download`).
+  async function handleDownload() {
+    if (!item) return;
+    const url = fullUrl(item.id);
+    const nav = navigator as ShareNavigator;
+
+    if (nav.share && nav.canShare) {
+      setDownloading(true);
+      try {
+        const res = await fetch(url);
+        const blob = await res.blob();
+        const filename = `encuentro-${item.id}${EXTENSION_BY_MIME[blob.type] ?? ""}`;
+        const file = new File([blob], filename, { type: blob.type });
+        if (nav.canShare({ files: [file] })) {
+          await nav.share({ files: [file] });
+          return;
+        }
+      } catch (err) {
+        // El usuario canceló el panel de compartir: no es un error, no hace falta caer a nada.
+        if (err instanceof Error && err.name === "AbortError") return;
+      } finally {
+        setDownloading(false);
+      }
+    }
+
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "";
+    a.click();
+  }
+
   function handleTouchEnd() {
     setDragging(false);
     const deltaX = dragX;
@@ -144,14 +206,30 @@ export function MediaLightbox({ items, index, fullUrl, onClose, onNavigate }: Me
     >
       {item && displayIndex !== null && (
         <>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar"
-            className="absolute right-3 top-3 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-lg leading-none text-white hover:bg-black/80"
-          >
-            ✕
-          </button>
+          <div className="absolute right-3 top-3 z-10 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDownload}
+              disabled={downloading}
+              aria-label="Descargar o guardar en galería"
+              title="Descargar o guardar en galería"
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 disabled:opacity-60"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" x2="12" y1="15" y2="3" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Cerrar"
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-lg leading-none text-white hover:bg-black/80"
+            >
+              ✕
+            </button>
+          </div>
 
           {hasPrev && (
             <button
@@ -187,6 +265,7 @@ export function MediaLightbox({ items, index, fullUrl, onClose, onNavigate }: Me
             ) : (
               <video
                 key={item.id}
+                ref={videoRef}
                 src={fullUrl(item.id)}
                 controls
                 playsInline

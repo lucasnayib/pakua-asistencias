@@ -249,7 +249,6 @@ export function EncuentroAdminClient() {
         <MediaGrid
           items={pending}
           thumbUrl={pendingThumbUrl}
-          fullUrl={pendingFullUrl}
           selectable
           selectedIds={pendingSelected}
           onToggleSelect={(id) => setPendingSelected((current) => toggleInSet(current, id))}
@@ -318,7 +317,6 @@ export function EncuentroAdminClient() {
             <MediaGrid
               items={approved}
               thumbUrl={approvedThumbUrl}
-              fullUrl={approvedFullUrl}
               selectable
               selectedIds={approvedSelected}
               onToggleSelect={(id) => setApprovedSelected((current) => toggleInSet(current, id))}

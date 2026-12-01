@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireEncuentroUploadAccess } from "@/lib/encuentro-upload-access";
-import { isSessionAlreadyAssembled, listReceivedChunks, readSessionMeta } from "@/lib/encuentro-upload";
+import { getFirstChunkHash, isSessionAlreadyAssembled, listReceivedChunks, readSessionMeta } from "@/lib/encuentro-upload";
 
 type Params = { params: Promise<{ sessionId: string }> };
 
@@ -29,11 +29,15 @@ export async function GET(_request: Request, { params }: Params) {
   }
 
   const existingChunks = await listReceivedChunks(sessionId);
+  // Solo tiene sentido pedirlo si ya llegó la parte 0 — si no, no hay nada contra qué verificar
+  // todavía (ver getFirstChunkHash).
+  const firstChunkSha256 = existingChunks.includes(0) ? await getFirstChunkHash(sessionId) : null;
   return NextResponse.json({
     sessionId,
     totalChunks: meta.totalChunks,
     chunkSize: meta.chunkSize,
     existingChunks,
     complete: false,
+    firstChunkSha256,
   });
 }

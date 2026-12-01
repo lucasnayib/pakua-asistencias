@@ -1,7 +1,6 @@
 import { copyFile, mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import convertHeic from "heic-convert";
 
 // Fuera de /public a propósito: Next.js 16 sólo sirve estáticamente los archivos
 // de /public que existían al momento del build, así que las fotos subidas en
@@ -17,6 +16,13 @@ const ALLOWED_TYPES: Record<string, string> = {
   "image/heic": "heic",
 };
 const MAX_SIZE_BYTES = 5 * 1024 * 1024;
+// Lado más largo al que se redimensiona cualquier foto subida antes de guardarla: de sobra para
+// verla grande en el lightbox, sin arrastrar los varios MB que trae sin tocar una foto de cámara
+// de celular — eso es lo que hacía pesada a la lista de Alumnos, que muestra decenas de estas a
+// la vez como miniaturas chiquitas (ver StudentAvatarImage, que ya no pasa por el optimizador de
+// imágenes de Next porque ese no decodifica HEIC).
+const MAX_DIMENSION = 1600;
+const JPEG_QUALITY = 82;
 
 export class UploadError extends Error {}
 
@@ -36,14 +42,36 @@ async function savePhoto(file: File, dir: string): Promise<string> {
   // HEIC (el formato por default de la cámara del iPhone) no lo puede decodificar el
   // optimizador de imágenes de Next ni la mayoría de los navegadores fuera de Apple/Windows con
   // el códec instalado — se convierte acá a JPEG una sola vez, al subir la foto, para que el
-  // archivo guardado funcione en cualquier lado sin depender de eso.
+  // archivo guardado funcione en cualquier lado sin depender de eso. Import dinámico a propósito:
+  // esta librería trae un WASM de varios MB que si no se haría cargar en cualquier ruta que solo
+  // lee datos de alumnos/orientadores (GET /api/students, etc.), aunque nadie esté subiendo nada.
   if (file.type === "image/heic") {
     try {
+      const { default: convertHeic } = await import("heic-convert");
       buffer = Buffer.from(await convertHeic({ buffer, format: "JPEG", quality: 0.9 }));
       extension = "jpg";
     } catch {
       throw new UploadError("No se pudo procesar esta foto HEIC. Probá sacarle una captura o exportarla como JPG.");
     }
+  }
+
+  // Redimensiona/comprime cualquier foto (ya convertida de HEIC o no) antes de guardarla — sharp
+  // decodifica JPEG/PNG/WEBP sin problema (nunca fue el formato lo que fallaba, solo HEIC), así
+  // que esto no reintroduce el bug de fotos rotas. Si por lo que sea no puede procesar este
+  // archivo puntual, se guarda tal cual vino en vez de bloquear la subida por una optimización
+  // que no es crítica.
+  try {
+    const sharp = (await import("sharp")).default;
+    buffer = Buffer.from(
+      await sharp(buffer)
+        .rotate()
+        .resize({ width: MAX_DIMENSION, height: MAX_DIMENSION, fit: "inside", withoutEnlargement: true })
+        .jpeg({ quality: JPEG_QUALITY })
+        .toBuffer()
+    );
+    extension = "jpg";
+  } catch {
+    // sigue con el buffer/extensión que ya tenía
   }
 
   const filename = `${randomUUID()}.${extension}`;
