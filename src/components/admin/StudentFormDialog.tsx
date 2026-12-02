@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
-import { FORMACION_OPTIONS } from "@/lib/validations";
+import { esSoloGym } from "@/lib/validations";
 import { getLocalNow } from "@/lib/time";
 import type { StudentListItem } from "@/types";
 
@@ -27,7 +27,9 @@ export function StudentFormDialog({ open, student, orientadores, onClose, onSave
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
-  const [formacion, setFormacion] = useState("");
+  const [formaciones, setFormaciones] = useState<string[]>([]);
+  const [formacionInput, setFormacionInput] = useState("");
+  const [formacionSuggestions, setFormacionSuggestions] = useState<string[]>([]);
   const [graduacion, setGraduacion] = useState("");
   const [evaluationDate, setEvaluationDate] = useState("");
   const [graduacionDelivered, setGraduacionDelivered] = useState(false);
@@ -44,7 +46,8 @@ export function StudentFormDialog({ open, student, orientadores, onClose, onSave
     if (open) {
       setFirstName(student?.firstName ?? "");
       setLastName(student?.lastName ?? "");
-      setFormacion(student?.formacion ?? "");
+      setFormaciones(student?.formaciones ?? []);
+      setFormacionInput("");
       setGraduacion(student?.graduacion ?? "");
       setEvaluationDate(student?.evaluationDate ?? "");
       setGraduacionDelivered(student?.graduacionDelivered ?? false);
@@ -65,11 +68,37 @@ export function StudentFormDialog({ open, student, orientadores, onClose, onSave
     if (!open && dialog.open) dialog.close();
   }, [open]);
 
-  const isGym = formacion === "Gym";
+  // Sugerencias para el autocompletado: formaciones que esta escuela ya usó en otros alumnos,
+  // para evitar variantes por typo ("Taichi" vs "Tai Chi") sin forzar una lista cerrada.
+  useEffect(() => {
+    if (!open) return;
+    fetch("/api/students/formaciones")
+      .then((res) => res.json())
+      .then((data) => setFormacionSuggestions(data.formaciones ?? []))
+      .catch(() => {});
+  }, [open]);
 
-  function handleFormacionChange(value: string) {
-    setFormacion(value);
-    if (value === "Gym") setGraduacion("");
+  const isGym = esSoloGym(formaciones);
+
+  function addFormacion(value: string) {
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    setFormaciones((current) => {
+      if (current.some((f) => f.toLowerCase() === trimmed.toLowerCase())) return current;
+      const next = [...current, trimmed];
+      // Al quedar Gym como única formación, graduación y orientador dejan de aplicar — ver
+      // esSoloGym. Se limpian acá para no mandar un dato viejo que el formulario ya no muestra.
+      if (esSoloGym(next)) {
+        setGraduacion("");
+        setOrientadorId("");
+      }
+      return next;
+    });
+    setFormacionInput("");
+  }
+
+  function removeFormacion(value: string) {
+    setFormaciones((current) => current.filter((f) => f !== value));
   }
 
   function handleDniChange(value: string) {
@@ -90,7 +119,10 @@ export function StudentFormDialog({ open, student, orientadores, onClose, onSave
       const formData = new FormData();
       formData.set("firstName", firstName);
       formData.set("lastName", lastName);
-      formData.set("formacion", formacion);
+      // "formacionesTouched" le marca a la API que esta lista viene completa, aunque quede
+      // vacía — ver nota en /api/students/[id]/route.ts.
+      formData.set("formacionesTouched", "1");
+      for (const f of formaciones) formData.append("formaciones", f);
       formData.set("graduacion", graduacion);
       formData.set("evaluationDate", evaluationDate);
       formData.set("graduacionDelivered", String(graduacionDelivered));
@@ -170,14 +202,51 @@ export function StudentFormDialog({ open, student, orientadores, onClose, onSave
           pattern="[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ\s'-]*"
           title="Solo letras, espacios, guiones y apóstrofes"
         />
-        <Select label="Formación" value={formacion} onChange={(e) => handleFormacionChange(e.target.value)}>
-          <option value="">Sin especificar</option>
-          {FORMACION_OPTIONS.map((opt) => (
-            <option key={opt} value={opt}>
-              {opt}
-            </option>
-          ))}
-        </Select>
+        <div className="flex flex-col gap-1.5 text-sm">
+          <span className="font-medium">Formación</span>
+          {formaciones.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {formaciones.map((f) => (
+                <span
+                  key={f}
+                  className="flex items-center gap-1.5 rounded-full border border-accent bg-accent/10 px-3 py-1 text-xs font-medium"
+                >
+                  {f}
+                  <button
+                    type="button"
+                    onClick={() => removeFormacion(f)}
+                    aria-label={`Quitar ${f}`}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <Input
+            list="formacion-suggestions"
+            placeholder="Escribí una formación y presioná Enter (ej: Arte Marcial)"
+            value={formacionInput}
+            onChange={(e) => setFormacionInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === ",") {
+                e.preventDefault();
+                addFormacion(formacionInput);
+              }
+            }}
+            onBlur={() => addFormacion(formacionInput)}
+            maxLength={60}
+          />
+          <datalist id="formacion-suggestions">
+            {formacionSuggestions
+              .filter((s) => !formaciones.some((f) => f.toLowerCase() === s.toLowerCase()))
+              .map((s) => (
+                <option key={s} value={s} />
+              ))}
+          </datalist>
+          {formaciones.length === 0 && <p className="text-xs text-muted-foreground">Sin especificar</p>}
+        </div>
         {!isGym && (
           <>
             <Input
@@ -220,14 +289,16 @@ export function StudentFormDialog({ open, student, orientadores, onClose, onSave
           value={birthDate}
           onChange={(e) => setBirthDate(e.target.value)}
         />
-        <Select label="Orientador" value={orientadorId} onChange={(e) => setOrientadorId(e.target.value)}>
-          <option value="">Sin orientador asignado</option>
-          {orientadores.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.lastName}, {o.firstName}
-            </option>
-          ))}
-        </Select>
+        {!isGym && (
+          <Select label="Orientador" value={orientadorId} onChange={(e) => setOrientadorId(e.target.value)}>
+            <option value="">Sin orientador asignado</option>
+            {orientadores.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.lastName}, {o.firstName}
+              </option>
+            ))}
+          </Select>
+        )}
 
         {error && <p className="text-sm text-danger">{error}</p>}
 

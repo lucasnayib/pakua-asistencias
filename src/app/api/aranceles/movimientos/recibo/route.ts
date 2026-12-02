@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
 import { logChange } from "@/lib/audit";
 import { buildReciboPdf } from "@/lib/export/recibo-pdf";
-import { formatMonth } from "@/lib/aranceles-calc";
+import { detalleEntregas, estadoCuota, formatMonth, montoRestante, type DetalleEntrega } from "@/lib/aranceles-calc";
 import { toArgentinaISODate } from "@/lib/time";
 
 // Recibo de un ingreso puntual: sirve tanto para una cuota pagada por un alumno (PagoArancel,
@@ -32,8 +32,8 @@ export async function GET(request: NextRequest) {
     date: string;
     alumno?: string;
     mesCuota?: string;
-    porcentajePagado?: number | null;
-    pagoCompletado?: boolean;
+    entregas?: DetalleEntrega[];
+    saldoPendiente?: number | null;
     numero: string;
   };
 
@@ -41,11 +41,14 @@ export async function GET(request: NextRequest) {
     const pagoId = id.slice("pago:".length);
     const pago = await prisma.pagoArancel.findUnique({
       where: { id: pagoId },
-      include: { student: true, tipoArancel: true },
+      include: { student: true, tipoArancel: true, entregas: true },
     });
     if (!pago || pago.adminId !== session.adminId) {
       return NextResponse.json({ error: "No encontrado" }, { status: 404 });
     }
+    // Detalle "Pago 1 / Pago 2…" solo cuando la cuota se pagó (o se está pagando) en partes; un
+    // pago completo de una sola vez sale igual que siempre.
+    const enPartes = pago.montoCuota != null || pago.entregas.length > 1;
     recibo = {
       concepto: `Cuota — ${pago.tipoArancel.name}`,
       categoria: pago.tipoArancel.categoria,
@@ -53,14 +56,20 @@ export async function GET(request: NextRequest) {
       date: toArgentinaISODate(pago.paidAt),
       alumno: `${pago.student.lastName}, ${pago.student.firstName}`,
       mesCuota: formatMonth(pago.month),
-      porcentajePagado: pago.porcentajePagado,
-      pagoCompletado: pago.pagoCompletado,
+      entregas: enPartes ? detalleEntregas(pago.montoCuota, pago.entregas) : undefined,
+      saldoPendiente: enPartes ? (estadoCuota(pago) === "PARCIAL" ? montoRestante(pago) : 0) : undefined,
       numero: pagoId.slice(-8).toUpperCase(),
     };
-    // A partir de acá el pago queda protegido contra borrado directo (ver reciboExportedAt
-    // en el schema) — solo se setea la primera vez, no hace falta pisarla en cada reimpresión.
+    // A partir de acá, cada entrega que aparece en este recibo queda protegida contra borrado
+    // directo (ver EntregaPago.reciboExportedAt) — solo se setea la primera vez. Las entregas
+    // que se carguen después quedan libres hasta que salgan en un recibo nuevo.
+    const ahora = new Date();
+    await prisma.entregaPago.updateMany({
+      where: { pagoArancelId: pagoId, reciboExportedAt: null },
+      data: { reciboExportedAt: ahora },
+    });
     if (!pago.reciboExportedAt) {
-      await prisma.pagoArancel.update({ where: { id: pagoId }, data: { reciboExportedAt: new Date() } });
+      await prisma.pagoArancel.update({ where: { id: pagoId }, data: { reciboExportedAt: ahora } });
     }
   } else {
     const movimiento = await prisma.movimientoFinanciero.findUnique({ where: { id, adminId: session.adminId } });

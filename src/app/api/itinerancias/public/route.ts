@@ -22,7 +22,9 @@ export async function GET(request: NextRequest) {
 
   const [activities, students] = await Promise.all([
     prisma.itineranciaActivity.findMany({
-      where: { adminId },
+      // period: null = todavía no se archivó (ver cierre de período) — una vez cerrada, deja
+      // de mostrarse acá; el detalle sigue intacto en el panel admin ("Itinerancias anteriores").
+      where: { adminId, period: null },
       include: {
         studentRegistrations: { select: { studentId: true } },
       },

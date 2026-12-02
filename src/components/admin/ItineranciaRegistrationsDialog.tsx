@@ -8,6 +8,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Switch } from "@/components/ui/Switch";
 import { ItineranciaGraduationDialog } from "@/components/admin/ItineranciaGraduationDialog";
 import { graduacionRank } from "@/lib/graduacion-rank";
+import { esSoloGym } from "@/lib/validations";
 import { formatDateEs } from "@/lib/time";
 import type { ItineranciaActivityListItem, ItineranciaRegisteredStudent } from "@/types";
 
@@ -166,7 +167,7 @@ export function ItineranciaRegistrationsDialog({
                 </thead>
                 <tbody className="divide-y divide-border">
                   {sortedStudents.map((s) => {
-                    const showGraduation = allowsGraduation && s.formacion !== "Gym" && !!s.graduacion;
+                    const showGraduation = allowsGraduation && !esSoloGym(s.formaciones) && !!s.graduacion;
                     const colSpan = allowsGraduation ? 5 : 3;
                     return (
                       <Fragment key={s.id}>
@@ -181,7 +182,7 @@ export function ItineranciaRegistrationsDialog({
                           </td>
                           {allowsGraduation && (
                             <td className="px-4 py-3 text-muted-foreground">
-                              {s.formacion !== "Gym" ? (s.graduacion ?? "—") : "—"}
+                              {!esSoloGym(s.formaciones) ? (s.graduacion ?? "—") : "—"}
                             </td>
                           )}
                           {allowsGraduation && (
@@ -208,7 +209,7 @@ export function ItineranciaRegistrationsDialog({
                           )}
                           <td className="px-4 py-3">
                             <div className="flex flex-wrap items-center gap-2 text-xs">
-                              {allowsGraduation && s.formacion !== "Gym" && (
+                              {allowsGraduation && !esSoloGym(s.formaciones) && (
                                 <button
                                   className="text-muted-foreground hover:underline"
                                   onClick={() => setGradingStudent(s)}

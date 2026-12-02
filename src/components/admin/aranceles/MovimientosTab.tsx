@@ -13,7 +13,7 @@ import { Switch } from "@/components/ui/Switch";
 import { SidebarIcon } from "@/components/admin/SidebarIcon";
 import { SolicitarBorradoDialog } from "@/components/admin/aranceles/SolicitarBorradoDialog";
 import { PorcentajeFederacionDialog } from "@/components/admin/aranceles/PorcentajeFederacionDialog";
-import { CompletarPagoDialog } from "@/components/admin/aranceles/CompletarPagoDialog";
+import { AgregarEntregaDialog, type EntregaInput } from "@/components/admin/aranceles/AgregarEntregaDialog";
 import { formatDateEs, getLocalNow } from "@/lib/time";
 import { formatMoney, formatMonth } from "@/lib/aranceles-calc";
 import { CATEGORIAS_EGRESO, CATEGORIAS_INGRESO } from "@/lib/validations";
@@ -45,9 +45,17 @@ type Movimiento = {
   escuelaPorcentaje?: number | null;
   // Solo tiene valor en pagos de CUOTAS marcados como "pago parcial".
   porcentajePagado?: number | null;
-  // Solo relevante cuando porcentajePagado no es null: false = todavía falta que el alumno
-  // pague el resto (ver CompletarPagoDialog).
+  // false = cuota Parcial (ver AgregarEntregaDialog).
   pagoCompletado?: boolean;
+  // Solo en pagos de cuota — ver MovimientoRow en src/lib/aranceles-server.ts.
+  estadoCuota?: "PAGADA" | "PARCIAL" | "ADEUDADA";
+  montoCuota?: number | null;
+  montoRestante?: number | null;
+  cantidadEntregas?: number;
+  ultimaEntregaMonto?: number;
+  // Lo cobrado dentro del mes que se está mirando (un pago en partes puede repartirse en
+  // varios meses). Igual a `amount` en movimientos sueltos o en "todos los meses".
+  cobradoEnPeriodo?: number;
 };
 
 type TipoArancel = { id: string; name: string; categoria: string; federacionPorcentaje?: number | null };
@@ -78,7 +86,7 @@ export function MovimientosTab() {
   const [reciboWarningTarget, setReciboWarningTarget] = useState<Movimiento | null>(null);
   const [solicitarTarget, setSolicitarTarget] = useState<Movimiento | null>(null);
   const [porcentajeTarget, setPorcentajeTarget] = useState<Movimiento | null>(null);
-  const [completarTarget, setCompletarTarget] = useState<Movimiento | null>(null);
+  const [entregaTarget, setEntregaTarget] = useState<Movimiento | null>(null);
 
   const [tiposArancel, setTiposArancel] = useState<TipoArancel[]>([]);
   const [cuotaTipoId, setCuotaTipoId] = useState("");
@@ -304,17 +312,21 @@ export function MovimientosTab() {
     }
   }
 
-  async function unmarkPago(m: Movimiento) {
-    if (!m.studentId || !m.alumnoArancelId || !m.month) return;
+  async function unmarkPago(m: Movimiento): Promise<boolean> {
+    if (!m.studentId || !m.alumnoArancelId || !m.month) return false;
     const res = await fetch(`/api/students/${m.studentId}/aranceles/${m.alumnoArancelId}/pagos?month=${m.month}`, {
       method: "DELETE",
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       toast.error(data.error ?? "No se pudo desmarcar");
-      return;
+      return false;
     }
-    setMovimientos((current) => current.filter((item) => item.id !== m.id));
+    // Desmarcar borra solo la última entrega: una cuota con varias sigue en la lista (Parcial),
+    // así que se recarga en vez de sacar la fila.
+    loadMovimientos();
+    loadMesesConDatos();
+    return true;
   }
 
   function toggleEstado(m: Movimiento) {
@@ -367,18 +379,18 @@ export function MovimientosTab() {
     return { ok: true };
   }
 
-  // Marca un pago parcial (CUOTAS) como completado: suma lo que el alumno pagó ahora del resto
-  // al monto ya registrado — ver CompletarPagoDialog y el PATCH de pagos/route.ts.
-  async function handleCompletarSubmit(montoAdicional: number): Promise<{ ok: boolean; error?: string }> {
-    if (!completarTarget?.studentId || !completarTarget.alumnoArancelId || !completarTarget.month) {
+  // Agrega una entrega a una cuota Parcial — ver AgregarEntregaDialog y el PATCH de
+  // pagos/route.ts.
+  async function handleEntregaSubmit(entrega: EntregaInput): Promise<{ ok: boolean; error?: string }> {
+    if (!entregaTarget?.studentId || !entregaTarget.alumnoArancelId || !entregaTarget.month) {
       return { ok: false, error: "Nada seleccionado" };
     }
     const res = await fetch(
-      `/api/students/${completarTarget.studentId}/aranceles/${completarTarget.alumnoArancelId}/pagos`,
+      `/api/students/${entregaTarget.studentId}/aranceles/${entregaTarget.alumnoArancelId}/pagos`,
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ month: completarTarget.month, montoAdicional }),
+        body: JSON.stringify({ month: entregaTarget.month, ...entrega }),
       }
     );
     const data = await res.json().catch(() => ({}));
@@ -423,8 +435,12 @@ export function MovimientosTab() {
     setDeleting(true);
     try {
       if (deleteTarget.source === "pago") {
-        await unmarkPago(deleteTarget);
-        toast.success("Cuota desmarcada como pagada");
+        const ok = await unmarkPago(deleteTarget);
+        if (ok) {
+          toast.success(
+            (deleteTarget.cantidadEntregas ?? 1) > 1 ? "Última entrega borrada" : "Cuota desmarcada como pagada"
+          );
+        }
         setDeleteTarget(null);
         return;
       }
@@ -737,8 +753,9 @@ export function MovimientosTab() {
                   {formatDateEs(m.date)} · {m.categoria}
                   {m.numero && ` · N.° ${m.numero}`}
                   {m.month && m.date.slice(0, 7) !== m.month && ` · Cuota de ${formatMonth(m.month)}`}
-                  {m.porcentajePagado != null &&
-                    ` · Pago parcial (${m.porcentajePagado}%)${m.pagoCompletado ? " · Completado" : ""}`}
+                  {m.estadoCuota === "PARCIAL" &&
+                    ` · Parcial${m.montoRestante != null ? ` · falta ${formatMoney(m.montoRestante)}` : ""}`}
+                  {(m.cantidadEntregas ?? 0) > 1 && ` · ${m.cantidadEntregas} entregas`}
                   {m.tipo === "INGRESO" &&
                     m.categoria === "FEDERACION" &&
                     (m.escuelaPorcentaje != null
@@ -748,13 +765,22 @@ export function MovimientosTab() {
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-3">
-                <span className={m.tipo === "INGRESO" ? "text-success" : "text-danger"}>
-                  {m.tipo === "INGRESO" ? "+" : "-"}
-                  {formatMoney(m.amount)}
+                <span className={`flex flex-col items-end ${m.tipo === "INGRESO" ? "text-success" : "text-danger"}`}>
+                  <span>
+                    {m.tipo === "INGRESO" ? "+" : "-"}
+                    {formatMoney(m.amount)}
+                  </span>
+                  {/* Un pago en partes cobrado en varios meses: cuánto de eso entró en este mes
+                      (es lo que suma en la caja del mes, ver getLedgerRows). */}
+                  {!showAllMonths && m.cobradoEnPeriodo != null && m.cobradoEnPeriodo !== m.amount && (
+                    <span className="text-xs text-muted-foreground">
+                      cobrado este mes: {formatMoney(m.cobradoEnPeriodo)}
+                    </span>
+                  )}
                 </span>
-                {m.porcentajePagado != null && !m.pagoCompletado && (
+                {m.estadoCuota === "PARCIAL" && (
                   <span className="rounded-full bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning">
-                    Falta completar
+                    Parcial
                   </span>
                 )}
                 <span className={`text-xs font-medium ${m.estado === "PAGADO" ? "text-success" : "text-danger"}`}>
@@ -778,8 +804,8 @@ export function MovimientosTab() {
                     ...(m.tipo === "INGRESO" && m.categoria === "FEDERACION"
                       ? [{ label: "% para la escuela", onSelect: () => setPorcentajeTarget(m) }]
                       : []),
-                    ...(m.source === "pago" && m.porcentajePagado != null && !m.pagoCompletado
-                      ? [{ label: "Completar pago", onSelect: () => setCompletarTarget(m) }]
+                    ...(m.source === "pago" && m.estadoCuota === "PARCIAL"
+                      ? [{ label: "Agregar entrega", onSelect: () => setEntregaTarget(m) }]
                       : []),
                     ...(m.source === "pago"
                       ? [{ label: "Desmarcar pago", onSelect: () => requestDelete(m), danger: true }]
@@ -801,7 +827,9 @@ export function MovimientosTab() {
         message={
           deleteTarget
             ? deleteTarget.source === "pago"
-              ? `"${deleteTarget.concepto}" vuelve a quedar pendiente este mes.`
+              ? (deleteTarget.cantidadEntregas ?? 1) > 1
+                ? `Se borra la última entrega (${formatMoney(deleteTarget.ultimaEntregaMonto ?? 0)}) de "${deleteTarget.concepto}". La cuota vuelve a quedar parcial.`
+                : `"${deleteTarget.concepto}" vuelve a quedar pendiente este mes.`
               : `Se eliminará "${deleteTarget.concepto}" ($${deleteTarget.amount}).`
             : undefined
         }
@@ -852,17 +880,19 @@ export function MovimientosTab() {
         onSubmit={handlePorcentajeSubmit}
       />
 
-      <CompletarPagoDialog
-        open={completarTarget !== null}
-        concepto={completarTarget?.concepto}
-        amount={completarTarget?.amount}
-        porcentajePagado={completarTarget?.porcentajePagado}
-        onClose={() => setCompletarTarget(null)}
+      <AgregarEntregaDialog
+        open={entregaTarget !== null}
+        concepto={entregaTarget?.concepto}
+        amount={entregaTarget?.amount}
+        montoCuota={entregaTarget?.montoCuota}
+        montoRestante={entregaTarget?.montoRestante}
+        onClose={() => setEntregaTarget(null)}
         onSaved={() => {
-          setCompletarTarget(null);
+          setEntregaTarget(null);
           loadMovimientos();
+          loadMesesConDatos();
         }}
-        onSubmit={handleCompletarSubmit}
+        onSubmit={handleEntregaSubmit}
       />
     </div>
   );

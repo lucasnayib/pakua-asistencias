@@ -38,7 +38,7 @@ export async function POST(request: Request) {
     firstName: student.firstName,
     lastName: student.lastName,
     photoUrl: student.photoUrl,
-    formacion: student.formacion,
+    formaciones: student.formaciones.map((f) => f.formacion),
     graduacion: student.graduacion,
     evaluationDate: student.evaluationDate,
     graduacionDelivered: student.graduacionDelivered,

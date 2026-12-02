@@ -47,6 +47,8 @@ next-env.d.ts
 /dev.db
 /dev.db-journal
 /dev.db.bak-*
+/prisma/dev.db
+/prisma/dev.db-journal
 
 # backups automáticos locales (ver scripts/backup-local.ts)
 /storage/backups/

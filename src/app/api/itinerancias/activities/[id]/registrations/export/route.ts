@@ -25,6 +25,7 @@ export async function GET(request: NextRequest, { params }: Params) {
           student: {
             include: {
               orientadores: { include: { orientador: true }, orderBy: { createdAt: "asc" }, take: 1 },
+              formaciones: true,
             },
           },
         },
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     return {
       firstName: r.student.firstName,
       lastName: r.student.lastName,
-      formacion: r.student.formacion,
+      formaciones: r.student.formaciones.map((f) => f.formacion),
       graduacion: r.student.graduacion,
       evaluationDate: r.student.evaluationDate,
       graduacionDelivered: r.student.graduacionDelivered,

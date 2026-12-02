@@ -4,7 +4,8 @@ import { studentUpdateSchema } from "@/lib/validations";
 import { deleteStudentPhoto, saveStudentPhoto, UploadError } from "@/lib/upload";
 import { requireAdmin } from "@/lib/auth";
 import { logChange } from "@/lib/audit";
-import { autoEnrollByFormacion } from "@/lib/aranceles-server";
+import { autoEnrollByFormaciones } from "@/lib/aranceles-server";
+import { esSoloGym } from "@/lib/validations";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -14,6 +15,7 @@ const studentInclude = {
     orderBy: { createdAt: "asc" as const },
     take: 1,
   },
+  formaciones: true,
   graduationHistory: {
     orderBy: [{ authorizedAt: "desc" as const }, { createdAt: "desc" as const }],
   },
@@ -21,14 +23,16 @@ const studentInclude = {
 
 type StudentWithRelations = {
   orientadores: { orientador: unknown }[];
+  formaciones: { formacion: string }[];
   graduationHistory: { id: string; graduacion: string; authorizedAt: string | null; delivered: boolean; deliveredAt: string | null; createdAt: Date }[];
 } & Record<string, unknown>;
 
 function toStudentResponse(student: StudentWithRelations) {
-  const { orientadores, graduationHistory, ...rest } = student;
+  const { orientadores, formaciones, graduationHistory, ...rest } = student;
   return {
     ...rest,
     orientador: orientadores[0]?.orientador ?? null,
+    formaciones: formaciones.map((f) => f.formacion),
     graduationHistory: graduationHistory.map((h) => ({
       id: h.id,
       graduacion: h.graduacion,
@@ -45,14 +49,21 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   if (session instanceof NextResponse) return session;
 
   const { id } = await params;
-  const existing = await prisma.student.findUnique({ where: { id, adminId: session.adminId } });
+  const existing = await prisma.student.findUnique({
+    where: { id, adminId: session.adminId },
+    include: { formaciones: { select: { formacion: true } } },
+  });
   if (!existing) {
     return NextResponse.json({ error: "Alumno no encontrado" }, { status: 404 });
   }
 
   const formData = await request.formData();
   const rawActive = formData.get("active");
-  const rawFormacion = formData.get("formacion");
+  // "formacionesTouched" distingue "no se tocó este campo" (otros diálogos solo patchean
+  // graduación/foto/etc., nunca mandan esta clave) de "se mandó la lista completa, aunque
+  // quede vacía" (StudentFormDialog, que siempre la manda) — getAll() solo no alcanza porque
+  // devuelve [] en ambos casos.
+  const formacionesTouched = formData.has("formacionesTouched");
   const rawGraduacion = formData.get("graduacion");
   const rawEvaluationDate = formData.get("evaluationDate");
   const rawGraduacionDelivered = formData.get("graduacionDelivered");
@@ -63,7 +74,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   const parsed = studentUpdateSchema.safeParse({
     firstName: formData.get("firstName") ?? undefined,
     lastName: formData.get("lastName") ?? undefined,
-    formacion: rawFormacion === null ? undefined : rawFormacion || null,
+    formaciones: formacionesTouched ? formData.getAll("formaciones").map(String) : undefined,
     graduacion: rawGraduacion === null ? undefined : rawGraduacion || null,
     evaluationDate: rawEvaluationDate === null ? undefined : rawEvaluationDate || null,
     graduacionDelivered: rawGraduacionDelivered === null ? undefined : rawGraduacionDelivered === "true",
@@ -78,7 +89,20 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Datos inválidos" }, { status: 400 });
   }
 
-  const { orientadorId, ...studentData } = parsed.data;
+  const { orientadorId: rawParsedOrientadorId, formaciones, ...studentData } = parsed.data;
+  // Qué formaciones va a terminar teniendo el alumno después de este patch (las nuevas si se
+  // tocó el campo, si no las que ya tenía) — para decidir si las reglas de "solo Gym" aplican.
+  const formacionesFinales = formaciones ?? existing.formaciones.map((f) => f.formacion);
+  let orientadorId = rawParsedOrientadorId;
+  if (esSoloGym(formacionesFinales)) {
+    // Si se mandó un orientador explícito mientras el alumno es (o pasa a ser) solo-Gym, se
+    // ignora. Si en cambio recién ahora pasa a ser solo-Gym (sin que este patch tocara el
+    // orientador), se fuerza a desasignar el que ya tuviera cargado — pedido explícito: a los
+    // alumnos de Gym no se les asigna orientador.
+    if (orientadorId !== undefined || (formaciones !== undefined && esSoloGym(formaciones))) {
+      orientadorId = null;
+    }
+  }
   if (orientadorId) {
     const orientador = await prisma.orientador.findUnique({ where: { id: orientadorId, adminId: session.adminId } });
     if (!orientador) {
@@ -116,6 +140,13 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       }
     }
 
+    if (formaciones !== undefined) {
+      await tx.studentFormacion.deleteMany({ where: { studentId: id } });
+      if (formaciones.length > 0) {
+        await tx.studentFormacion.createMany({ data: formaciones.map((formacion) => ({ studentId: id, formacion })) });
+      }
+    }
+
     if (shouldSnapshotGraduacion) {
       await tx.studentGraduationHistory.create({
         data: {
@@ -147,11 +178,11 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     detail: `${student.firstName} ${student.lastName}`,
   });
 
-  // Si la formación cambió (o se cargó por primera vez) y coincide con un tipo de arancel ya
-  // existente, anotarlo solo — ver src/lib/aranceles-server.ts. No desanota de la formación
-  // anterior a propósito, por si quedó anotado ahí por otro motivo.
-  if (studentData.formacion !== undefined) {
-    await autoEnrollByFormacion(student.id, session.adminId, student.formacion);
+  // Si las formaciones cambiaron (o se cargaron por primera vez) y alguna coincide con un tipo
+  // de arancel ya existente, anotarlo solo — ver src/lib/aranceles-server.ts. No desanota de
+  // ninguna formación anterior a propósito, por si quedó anotado ahí por otro motivo.
+  if (formaciones !== undefined) {
+    await autoEnrollByFormaciones(student.id, session.adminId, formaciones);
   }
 
   return NextResponse.json({ student: toStudentResponse(student) });

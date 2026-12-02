@@ -17,6 +17,7 @@ export async function GET() {
         orderBy: { createdAt: "asc" },
         take: 1,
       },
+      formaciones: true,
       graduationHistory: {
         orderBy: [{ authorizedAt: "desc" }, { createdAt: "desc" }],
       },
@@ -28,6 +29,7 @@ export async function GET() {
     const orientador = s.orientadores[0]?.orientador;
     return {
       ...s,
+      formaciones: s.formaciones.map((f) => f.formacion),
       orientadorName: orientador ? `${orientador.lastName}, ${orientador.firstName}` : null,
     };
   });

@@ -11,32 +11,41 @@ import {
   desglosePorCategoria,
   formatMoney,
   formatMonth,
-  movimientoToLedgerRow,
-  pagoToLedgerRow,
+  listarMeses,
   totalCategoria,
   totalIngresoPropioCategoria,
   type LedgerRow,
 } from "@/lib/aranceles-calc";
 
+// Filas de caja ya normalizadas por el servidor (ver getLedgerRows en aranceles-server.ts).
 type ResumenResponse = {
   month: string;
   prevMonth: string | null;
-  movimientos: {
-    tipo: string;
-    categoria: string;
-    concepto: string;
-    amount: number;
-    date: string;
-    estado: string;
-    escuelaPorcentaje?: number | null;
-  }[];
-  pagos: {
-    amount: number;
-    month: string;
-    escuelaPorcentaje?: number | null;
-    tipoArancel: { name: string; categoria: string };
-  }[];
+  rows: LedgerRow[];
 };
+
+type DeudaRow = {
+  studentId: string;
+  studentName: string;
+  tipoArancelId: string;
+  tipoArancelName: string;
+  categoria: string;
+  mesesAdeudados: number;
+  mesesParciales: number;
+  montoRestanteParciales: number;
+  desde: string;
+  meses: string[];
+};
+
+/** "1 parcial, falta $7.000" — vacío si no hay meses parciales. */
+function detalleParciales(d: DeudaRow): string {
+  if (d.mesesParciales === 0) return "";
+  const parciales = `${d.mesesParciales} ${d.mesesParciales === 1 ? "parcial" : "parciales"}`;
+  return d.montoRestanteParciales > 0 ? `${parciales}, falta ${formatMoney(d.montoRestanteParciales)}` : parciales;
+}
+
+// A partir de cuántos meses sin pagar se considera "mora": el contador de meses se pinta de rojo.
+const MESES_MORA = 3;
 
 function KpiCard({ label, value, tone }: { label: string; value: string; tone?: "success" | "danger" }) {
   return (
@@ -49,11 +58,28 @@ function KpiCard({ label, value, tone }: { label: string; value: string; tone?: 
   );
 }
 
+function DeudaBadge({ meses }: { meses: number }) {
+  const enMora = meses >= MESES_MORA;
+  return (
+    <span
+      className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
+        enMora ? "bg-danger/10 text-danger" : "bg-surface-2 text-muted-foreground"
+      }`}
+    >
+      {meses} {meses === 1 ? "mes" : "meses"}
+    </span>
+  );
+}
+
 export function ResumenTab() {
   const [month, setMonth] = useState(() => getLocalNow().date.slice(0, 7));
   const [mesesConDatos, setMesesConDatos] = useState<string[]>(() => [getLocalNow().date.slice(0, 7)]);
   const [data, setData] = useState<ResumenResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [deuda, setDeuda] = useState<DeudaRow[]>([]);
+  const [deudaLoading, setDeudaLoading] = useState(true);
+  // Solo se listan los alumnos en mora (3 meses o más); el servidor ya los manda ordenados.
+  const deudaEnMora = useMemo(() => deuda.filter((d) => d.mesesAdeudados >= MESES_MORA), [deuda]);
 
   useEffect(() => {
     setLoading(true);
@@ -62,6 +88,16 @@ export function ResumenTab() {
       .then(setData)
       .finally(() => setLoading(false));
   }, [month]);
+
+  // La deuda es "a hoy", no depende del mes elegido arriba — por eso se carga una sola vez,
+  // aparte del resto del resumen.
+  useEffect(() => {
+    setDeudaLoading(true);
+    fetch("/api/aranceles/deuda")
+      .then((r) => r.json())
+      .then((d) => setDeuda(d.deuda ?? []))
+      .finally(() => setDeudaLoading(false));
+  }, []);
 
   // Desplegable con los meses que ya tienen algo cargado, en vez de un selector de mes libre
   // donde hay que tipear — mismo criterio y mismo endpoint que el filtro de Gastos e ingresos.
@@ -72,10 +108,7 @@ export function ResumenTab() {
       .catch(() => {});
   }, []);
 
-  const rows: LedgerRow[] = useMemo(() => {
-    if (!data) return [];
-    return [...data.movimientos.map(movimientoToLedgerRow), ...data.pagos.map(pagoToLedgerRow)];
-  }, [data]);
+  const rows: LedgerRow[] = useMemo(() => data?.rows ?? [], [data]);
 
   const verTodo = month === "all";
   const rowsThisMonth = useMemo(() => (verTodo ? rows : rows.filter((r) => r.month === month)), [rows, month, verTodo]);
@@ -152,6 +185,44 @@ export function ResumenTab() {
               </p>
             </Card>
           )}
+
+          <section className="flex flex-col gap-2">
+            <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              Cuotas y federación atrasadas (a hoy)
+            </h3>
+
+            {deudaLoading ? (
+              <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+                <Spinner className="h-4 w-4" /> Cargando…
+              </div>
+            ) : (
+              <>
+                {deudaEnMora.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    Nadie debe {MESES_MORA} meses o más.
+                  </p>
+                ) : (
+                  <ul className="flex flex-col divide-y divide-border rounded-xl border border-border text-sm">
+                    {deudaEnMora.map((d) => (
+                      <li
+                        key={`${d.studentId}:${d.tipoArancelId}`}
+                        className="flex items-center justify-between gap-2 p-3"
+                      >
+                        <div>
+                          <p className="font-medium">{d.studentName}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {d.tipoArancelName} · debe {listarMeses(d.meses)}
+                            {d.mesesParciales > 0 && ` · ${detalleParciales(d)}`}
+                          </p>
+                        </div>
+                        <DeudaBadge meses={d.mesesAdeudados} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </section>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <section className="flex flex-col gap-2">

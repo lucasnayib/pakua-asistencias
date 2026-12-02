@@ -3,11 +3,12 @@ import { prisma } from "@/lib/prisma";
 import { requireSuperAdmin } from "@/lib/auth";
 import { logChange } from "@/lib/audit";
 import { resolverSolicitudSchema } from "@/lib/validations";
+import { borrarUltimaEntrega } from "@/lib/aranceles-server";
 
 type Params = { params: Promise<{ id: string }> };
 
 // Aprobar o rechazar una solicitud (ver GET /api/admin/solicitudes). Aprobar ELIMINAR_MOVIMIENTO
-// borra en el momento el PagoArancel/MovimientoFinanciero referenciado — el admin de la escuela
+// borra en el momento la última entrega del PagoArancel (o el MovimientoFinanciero) referenciado — el admin de la escuela
 // no tiene que volver a hacer nada.
 export async function PATCH(request: NextRequest, { params }: Params) {
   const session = await requireSuperAdmin();
@@ -31,8 +32,10 @@ export async function PATCH(request: NextRequest, { params }: Params) {
 
   if (action === "APROBAR" && solicitud.type === "ELIMINAR_MOVIMIENTO" && solicitud.targetId) {
     if (solicitud.targetType === "PAGO") {
+      // Mismo "desmarcar" que el admin de la escuela, pero saltando el bloqueo del recibo: borra
+      // solo la última entrega de la cuota (o el pago entero si era la única).
       const pagoId = solicitud.targetId.slice("pago:".length);
-      await prisma.pagoArancel.deleteMany({ where: { id: pagoId } });
+      await borrarUltimaEntrega(pagoId, { ignorarBloqueo: true });
     } else if (solicitud.targetType === "MOVIMIENTO") {
       await prisma.movimientoFinanciero.deleteMany({ where: { id: solicitud.targetId } });
     }

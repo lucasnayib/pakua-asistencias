@@ -1,17 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
-import { currentMonth } from "@/lib/aranceles-calc";
+import { currentMonth, previousMonth } from "@/lib/aranceles-calc";
+import { getLedgerRows } from "@/lib/aranceles-server";
 
-function previousMonth(month: string): string {
-  const [year, m] = month.split("-").map(Number);
-  const date = new Date(year, m - 1 - 1, 1);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-}
-
-// Devuelve las filas crudas de los dos meses (el elegido y el anterior, para la comparación);
-// el cliente arma los KPIs/desgloses con src/lib/aranceles-calc.ts — misma separación que ya
-// usa la app de referencia (GASTOS), mantiene la lógica de negocio testeable en un solo lugar.
+// Devuelve las filas de caja (LedgerRow) de los dos meses (el elegido y el anterior, para la
+// comparación), ya normalizadas del lado del servidor: cada entrega de cuota cuenta en el mes
+// en que se cobró (ver getLedgerRows). El cliente arma los KPIs/desgloses con
+// src/lib/aranceles-calc.ts.
 export async function GET(request: NextRequest) {
   const session = await requireAdmin();
   if (session instanceof NextResponse) return session;
@@ -22,25 +17,11 @@ export async function GET(request: NextRequest) {
   // "mes anterior" con el que comparar, así que prevMonth va null y el cliente oculta esa
   // tarjeta comparativa.
   if (month === "all") {
-    const [movimientos, pagos] = await Promise.all([
-      prisma.movimientoFinanciero.findMany({ where: { adminId: session.adminId }, orderBy: [{ date: "desc" }] }),
-      prisma.pagoArancel.findMany({ where: { adminId: session.adminId }, include: { tipoArancel: true } }),
-    ]);
-    return NextResponse.json({ month: "all", prevMonth: null, movimientos, pagos });
+    const rows = await getLedgerRows(session.adminId, null);
+    return NextResponse.json({ month: "all", prevMonth: null, rows });
   }
 
   const prevMonth = previousMonth(month);
-
-  const [movimientos, pagos] = await Promise.all([
-    prisma.movimientoFinanciero.findMany({
-      where: { adminId: session.adminId, OR: [{ date: { startsWith: month } }, { date: { startsWith: prevMonth } }] },
-      orderBy: [{ date: "desc" }],
-    }),
-    prisma.pagoArancel.findMany({
-      where: { adminId: session.adminId, month: { in: [month, prevMonth] } },
-      include: { tipoArancel: true },
-    }),
-  ]);
-
-  return NextResponse.json({ month, prevMonth, movimientos, pagos });
+  const rows = await getLedgerRows(session.adminId, [month, prevMonth]);
+  return NextResponse.json({ month, prevMonth, rows });
 }

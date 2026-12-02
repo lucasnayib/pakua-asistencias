@@ -15,7 +15,7 @@ type ItineranciaGraduationDialogProps = {
   onClose: () => void;
   onSaved: (updated: {
     graduacion: string | null;
-    formacion: string | null;
+    formaciones: string[];
     graduacionDelivered: boolean;
     graduacionDeliveredAt: string | null;
   }) => void;
@@ -71,7 +71,7 @@ export function ItineranciaGraduationDialog({
       toast.success(`Nueva graduación registrada para ${student.firstName} ${student.lastName}`);
       onSaved({
         graduacion: data.student.graduacion,
-        formacion: data.student.formacion,
+        formaciones: data.student.formaciones,
         graduacionDelivered: data.student.graduacionDelivered,
         graduacionDeliveredAt: data.student.graduacionDeliveredAt,
       });

@@ -17,6 +17,6 @@ export function hashMigrationCode(code: string): string {
 export function findLiveMigrationByCode(code: string) {
   return prisma.studentMigration.findFirst({
     where: { codeHash: hashMigrationCode(code), status: "PENDING", expiresAt: { gt: new Date() } },
-    include: { student: { include: { admin: true, graduationHistory: true } } },
+    include: { student: { include: { admin: true, graduationHistory: true, formaciones: true } } },
   });
 }

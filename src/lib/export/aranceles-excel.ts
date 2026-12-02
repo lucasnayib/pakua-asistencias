@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { sanitizeExportCell } from "@/lib/export/sanitize";
-import { montoIngresoPropio } from "@/lib/aranceles-calc";
+import { calcularKpis, formatMoney, type LedgerRow } from "@/lib/aranceles-calc";
 import type { MovimientoRow } from "@/lib/aranceles-server";
 
 export async function buildArancelesExcelBuffer(month: string | null, rows: MovimientoRow[]): Promise<Buffer> {
@@ -30,20 +30,27 @@ export async function buildArancelesExcelBuffer(month: string | null, rows: Movi
       tipo: row.tipo === "INGRESO" ? "Ingreso" : "Egreso",
       categoria: row.categoria,
       concepto: sanitizeExportCell(row.concepto),
-      amount: row.amount,
-      estado: row.estado === "PAGADO" ? "Pagado" : "No pagado",
+      // Lo cobrado dentro del período exportado: una cuota pagada en partes en distintos meses
+      // aporta a cada mes solo su entrega de ese mes (mismo criterio que el Resumen).
+      amount: row.cobradoEnPeriodo,
+      estado: estadoExcel(row),
       numero: row.numero,
     });
   }
   sheet.getColumn("amount").numFmt = "#,##0";
 
-  // Solo lo PAGADO cuenta para los totales, y de las categorías con porcentaje variable (ej.
-  // FEDERACION) solo entra la parte que es ingreso propio de la escuela — mismo criterio que el
-  // resto de Aranceles (ver soloPagadas/montoIngresoPropio en src/lib/aranceles-calc.ts).
-  const ingresos = rows
-    .filter((r) => r.tipo === "INGRESO" && r.estado === "PAGADO")
-    .reduce((s, r) => s + montoIngresoPropio(r), 0);
-  const egresos = rows.filter((r) => r.tipo === "EGRESO" && r.estado === "PAGADO").reduce((s, r) => s + r.amount, 0);
+  // Mismos totales que el Resumen (calcularKpis): solo lo PAGADO cuenta, y de las categorías
+  // con porcentaje variable (ej. FEDERACION) solo entra la parte que es ingreso propio.
+  const ledger: LedgerRow[] = rows.map((r) => ({
+    tipo: r.tipo,
+    categoria: r.categoria,
+    concepto: r.concepto,
+    amount: r.cobradoEnPeriodo,
+    month: month ?? r.date.slice(0, 7),
+    estado: r.estado,
+    escuelaPorcentaje: r.escuelaPorcentaje,
+  }));
+  const { ingresosTotales: ingresos, egresosTotales: egresos } = calcularKpis(ledger);
 
   sheet.addRow({});
   const totalsFirstRow = sheet.rowCount + 1;
@@ -56,4 +63,12 @@ export async function buildArancelesExcelBuffer(month: string | null, rows: Movi
 
   const arrayBuffer = await workbook.xlsx.writeBuffer();
   return Buffer.from(arrayBuffer);
+}
+
+function estadoExcel(row: MovimientoRow): string {
+  if (row.estado !== "PAGADO") return "No pagado";
+  if (row.estadoCuota === "PARCIAL") {
+    return row.montoRestante != null ? `Parcial (falta ${formatMoney(row.montoRestante)})` : "Parcial";
+  }
+  return "Pagado";
 }

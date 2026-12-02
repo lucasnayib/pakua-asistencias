@@ -2,7 +2,7 @@ import { jsPDF } from "jspdf";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { formatDateEs } from "@/lib/time";
-import { formatMoney } from "@/lib/aranceles-calc";
+import { formatMoney, type DetalleEntrega } from "@/lib/aranceles-calc";
 
 export type ReciboData = {
   schoolName: string;
@@ -15,13 +15,12 @@ export type ReciboData = {
   // cuándo se pagó: alguien puede pagar en diciembre la cuota de noviembre. Solo aplica a
   // cuotas (PagoArancel); un movimiento suelto no tiene un "período" propio.
   mesCuota?: string;
-  // % de la cuota total que representa este pago, solo cuando se cargó como "pago parcial"
-  // (ver PagoArancel.porcentajePagado). undefined/null = pago completo, no se muestra nada.
-  porcentajePagado?: number | null;
-  // Solo relevante junto con porcentajePagado: una vez que el alumno terminó de pagar el resto
-  // (ver PagoArancel.pagoCompletado), el recibo deja de mostrar el % original y pasa a avisar
-  // que ya está completo — el monto de arriba ya incluye el total acumulado.
-  pagoCompletado?: boolean;
+  // Solo para cuotas pagadas en partes: una línea por entrega, con el % de la cuota pagado
+  // hasta esa entrega ("Pago 1: $3.000 (30%) – 15/11/2026"). undefined = pago de una sola vez,
+  // no se muestra el detalle. `amount` de arriba es el total cobrado (suma de las entregas).
+  entregas?: DetalleEntrega[];
+  // Junto con `entregas`: cuánto le falta pagar al alumno (0 = cuota completa).
+  saldoPendiente?: number | null;
   numero: string; // identificador corto para que el recibo sea trazable
   contactEmail?: string | null;
   contactPhone?: string | null;
@@ -103,6 +102,12 @@ function montoATexto(amount: number): string {
   return `${texto} peso${entero === 1 ? "" : "s"}`;
 }
 
+// "2026-11-15" -> "15/11/2026", para las líneas del detalle de pagos.
+function fechaCorta(isoDate: string): string {
+  const [y, m, d] = isoDate.split("-");
+  return y && m && d ? `${d}/${m}/${y}` : isoDate;
+}
+
 // Copia reducida y aplanada (sin canal alfa) de public/logo.png, generada una sola vez para
 // este recibo: jsPDF embebe las imágenes como bitmap sin aprovechar la compresión del PNG
 // original, así que reusar el logo de 1554x514 (pensado para pantalla) inflaba cada recibo a
@@ -135,7 +140,8 @@ export function buildReciboPdf(data: ReciboData): Buffer {
   // el de la caja de datos en vez de dejar un tamaño fijo con hueco de sobra (o, peor, que se
   // quede corto si se suman más campos a futuro).
   const boxTop = 114;
-  const boxHeight = (data.alumno ? 108 : 78) + (data.mesCuota ? 42 : 0) + (data.porcentajePagado != null ? 42 : 0);
+  const detalleHeight = data.entregas?.length ? 22 + data.entregas.length * 15 + 19 : 0;
+  const boxHeight = (data.alumno ? 108 : 78) + (data.mesCuota ? 42 : 0) + detalleHeight;
   const amountHeight = 72;
   const pageHeight = boxTop + boxHeight + 128; // 16 (gap) + amountHeight + 4 (gap) + 12 + 24 (pie)
 
@@ -209,13 +215,29 @@ export function buildReciboPdf(data: ReciboData): Buffer {
     fieldY += 42;
   }
 
-  if (data.porcentajePagado != null) {
-    if (data.pagoCompletado) {
-      field("PAGO COMPLETADO", "100% de la cuota total", colLeftX, fieldY, COLOR_ACCENT);
-    } else {
-      field("PAGO PARCIAL", `${data.porcentajePagado}% de la cuota total`, colLeftX, fieldY, COLOR_ACCENT);
+  if (data.entregas?.length) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(...COLOR_MUTED);
+    doc.text("DETALLE DE PAGOS", colLeftX, fieldY);
+    let lineY = fieldY + 16;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10);
+    doc.setTextColor(...COLOR_FOREGROUND);
+    for (const e of data.entregas) {
+      const pct = e.porcentajeAcumulado != null ? ` (${e.porcentajeAcumulado}%)` : "";
+      doc.text(`Pago ${e.numero}: ${formatMoney(e.amount)}${pct} – ${fechaCorta(e.fecha)}`, colLeftX, lineY);
+      lineY += 15;
     }
-    fieldY += 42;
+    const saldo = data.saldoPendiente ?? 0;
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(...(saldo > 0 ? COLOR_ACCENT : COLOR_FOREGROUND));
+    doc.text(
+      `Total cobrado: ${formatMoney(data.amount)} · Saldo pendiente: ${formatMoney(saldo)}`,
+      colLeftX,
+      lineY + 4
+    );
+    fieldY += detalleHeight;
   }
 
   // --- Monto: barra destacada con tinte del color de marca, igual criterio que los badges
@@ -227,7 +249,7 @@ export function buildReciboPdf(data: ReciboData): Buffer {
   doc.setFont("helvetica", "bold");
   doc.setFontSize(9);
   doc.setTextColor(...COLOR_ACCENT);
-  doc.text("MONTO", margin + boxPadding, amountTop + 20);
+  doc.text(data.entregas?.length ? "TOTAL COBRADO" : "MONTO", margin + boxPadding, amountTop + 20);
 
   doc.setFontSize(26);
   doc.text(formatMoney(data.amount), margin + boxPadding, amountTop + 42);

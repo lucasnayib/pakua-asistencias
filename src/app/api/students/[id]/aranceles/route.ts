@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
 import { logChange } from "@/lib/audit";
 import { alumnoArancelCreateSchema } from "@/lib/validations";
-import { currentMonth } from "@/lib/aranceles-calc";
+import { currentMonth, estadoCuota, montoRestante } from "@/lib/aranceles-calc";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -42,7 +42,10 @@ export async function GET(request: NextRequest, { params }: Params) {
         // este mes (null si todavía no se cargó ningún pago).
         amount: pago?.amount ?? null,
         active: e.tipoArancel.active,
+        // true si hay algún cobro este mes (Pagada o Parcial): desmarcar borra la última entrega.
         paid: pago !== undefined,
+        estado: estadoCuota(pago),
+        montoRestante: montoRestante(pago),
       };
     }),
   });

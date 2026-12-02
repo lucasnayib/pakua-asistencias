@@ -12,6 +12,7 @@ const INVALID_MESSAGE = "El código no es válido o ya venció.";
 
 const studentInclude = {
   orientadores: { include: { orientador: true }, orderBy: { createdAt: "asc" as const }, take: 1 },
+  formaciones: true,
   graduationHistory: { orderBy: [{ authorizedAt: "desc" as const }, { createdAt: "desc" as const }] },
 };
 
@@ -87,7 +88,6 @@ export async function POST(request: Request) {
           firstName: originStudent.firstName,
           lastName: originStudent.lastName,
           photoUrl,
-          formacion: originStudent.formacion,
           graduacion: originStudent.graduacion,
           evaluationDate: originStudent.evaluationDate,
           graduacionDelivered: originStudent.graduacionDelivered,
@@ -95,6 +95,9 @@ export async function POST(request: Request) {
           dni: originStudent.dni,
           birthDate: originStudent.birthDate,
           active: true,
+          ...(originStudent.formaciones.length > 0
+            ? { formaciones: { create: originStudent.formaciones.map((f) => ({ formacion: f.formacion })) } }
+            : {}),
         },
       });
 
@@ -153,11 +156,12 @@ export async function POST(request: Request) {
     detail: `${originStudent.firstName} ${originStudent.lastName} migrado desde ${originStudent.admin.displayName}`,
   });
 
-  const { orientadores, graduationHistory, ...rest } = newStudent;
+  const { orientadores, formaciones, graduationHistory, ...rest } = newStudent;
   return NextResponse.json({
     student: {
       ...rest,
       orientador: orientadores[0]?.orientador ?? null,
+      formaciones: formaciones.map((f) => f.formacion),
       graduationHistory: graduationHistory.map((h) => ({
         id: h.id,
         graduacion: h.graduacion,

@@ -5,8 +5,8 @@ import { SidebarIcon, type SidebarIconName } from "@/components/admin/SidebarIco
 import { formatTimeRange, formatTimeShort, getLocalNow, toArgentinaISODate } from "@/lib/time";
 import { getSession } from "@/lib/auth";
 import { GoToAttendanceLink } from "@/components/admin/GoToAttendanceLink";
-import { getMovimientosList } from "@/lib/aranceles-server";
-import { calcularKpis, currentMonth, formatMoney, type LedgerRow } from "@/lib/aranceles-calc";
+import { getLedgerRows } from "@/lib/aranceles-server";
+import { calcularKpis, currentMonth, formatMoney } from "@/lib/aranceles-calc";
 
 export default async function AdminDashboardPage() {
   const session = await getSession();
@@ -23,7 +23,7 @@ export default async function AdminDashboardPage() {
   // currentMonth() en aranceles-calc.ts.
   const monthDay = toArgentinaISODate(new Date()).slice(5); // "MM-DD"
 
-  const [studentsCount, schedulesCount, todayAttendanceCount, todaySchedules, admin, movimientosDelMes, birthdayStudents] =
+  const [studentsCount, schedulesCount, todayAttendanceCount, todaySchedules, admin, ledgerRows, birthdayStudents] =
     await Promise.all([
       prisma.student.count({ where: { active: true, adminId: session.adminId } }),
       prisma.schedule.count({ where: { adminId: session.adminId } }),
@@ -33,7 +33,7 @@ export default async function AdminDashboardPage() {
         orderBy: { startTime: "asc" },
       }),
       prisma.admin.findUnique({ where: { id: session.adminId }, select: { slug: true } }),
-      getMovimientosList(session.adminId, { month, tipo: "INGRESO" }),
+      getLedgerRows(session.adminId, [month], { tipo: "INGRESO" }),
       // birthDate se guarda como "YYYY-MM-DD": un alumno cumple años hoy si sus últimos 5
       // caracteres ("MM-DD") coinciden con los de hoy, sin importar el año de nacimiento.
       prisma.student.findMany({
@@ -45,20 +45,9 @@ export default async function AdminDashboardPage() {
 
   const upcomingSchedules = todaySchedules.filter((s) => s.endTime > shortNow);
 
-  // "Ingresos del mes" sale de los mismos datos reales que ya usa la pestaña Resumen de
-  // Aranceles (ver src/lib/aranceles-calc.ts) — nada inventado ni aproximado. getMovimientosList
-  // ya devuelve las filas normalizadas (movimientos sueltos + cuotas pagadas), así que alcanza
-  // con llevarlas al shape de LedgerRow sin pasar de nuevo por movimientoToLedgerRow/pagoToLedgerRow
-  // (esos esperan las filas crudas de Prisma, no esta vista ya combinada).
-  const ledgerRows: LedgerRow[] = movimientosDelMes.map((m) => ({
-    tipo: m.tipo,
-    categoria: m.categoria,
-    concepto: m.concepto,
-    amount: m.amount,
-    month: m.month ?? m.date.slice(0, 7),
-    estado: m.estado,
-    escuelaPorcentaje: m.escuelaPorcentaje,
-  }));
+  // "Ingresos del mes" sale de las mismas filas de caja que la pestaña Resumen de Aranceles
+  // (getLedgerRows): cada entrega de cuota cuenta en el mes en que se cobró, así los dos
+  // números siempre coinciden.
   const ingresosDelMes = calcularKpis(ledgerRows).ingresosTotales;
 
   const stats: { label: string; value: string | number; icon: SidebarIconName }[] = [

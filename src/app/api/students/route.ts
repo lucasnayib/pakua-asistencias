@@ -5,8 +5,9 @@ import { saveStudentPhoto, UploadError } from "@/lib/upload";
 import { getSession, requireAdmin } from "@/lib/auth";
 import { requireSchoolAccess } from "@/lib/school-access";
 import { logChange } from "@/lib/audit";
-import { autoEnrollByFormacion } from "@/lib/aranceles-server";
+import { autoEnrollByFormaciones } from "@/lib/aranceles-server";
 import { compareByGraduacionDesc } from "@/lib/graduacion-rank";
+import { esSoloGym } from "@/lib/validations";
 
 const studentInclude = {
   orientadores: {
@@ -14,6 +15,7 @@ const studentInclude = {
     orderBy: { createdAt: "asc" as const },
     take: 1,
   },
+  formaciones: true,
   graduationHistory: {
     orderBy: [{ authorizedAt: "desc" as const }, { createdAt: "desc" as const }],
   },
@@ -21,14 +23,16 @@ const studentInclude = {
 
 type StudentWithRelations = {
   orientadores: { orientador: unknown }[];
+  formaciones: { formacion: string }[];
   graduationHistory: { id: string; graduacion: string; authorizedAt: string | null; delivered: boolean; deliveredAt: string | null; createdAt: Date }[];
 } & Record<string, unknown>;
 
 function toStudentResponse(student: StudentWithRelations) {
-  const { orientadores, graduationHistory, ...rest } = student;
+  const { orientadores, formaciones, graduationHistory, ...rest } = student;
   return {
     ...rest,
     orientador: orientadores[0]?.orientador ?? null,
+    formaciones: formaciones.map((f) => f.formacion),
     graduationHistory: graduationHistory.map((h) => ({
       id: h.id,
       graduacion: h.graduacion,
@@ -91,7 +95,7 @@ export async function POST(request: NextRequest) {
   const parsed = studentCreateSchema.safeParse({
     firstName: formData.get("firstName"),
     lastName: formData.get("lastName"),
-    formacion: formData.get("formacion") || null,
+    formaciones: formData.getAll("formaciones").map(String),
     graduacion: formData.get("graduacion") || null,
     evaluationDate: formData.get("evaluationDate") || null,
     graduacionDelivered: formData.get("graduacionDelivered") === "true",
@@ -105,7 +109,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Datos inválidos" }, { status: 400 });
   }
 
-  const { orientadorId, ...studentData } = parsed.data;
+  const { orientadorId: rawOrientadorId, formaciones, ...studentData } = parsed.data;
+  // A los alumnos de Gym (y solo de Gym — ver esSoloGym) no se les asigna orientador, sin
+  // importar lo que haya llegado en el formulario.
+  const orientadorId = esSoloGym(formaciones) ? null : rawOrientadorId;
   if (orientadorId) {
     const orientador = await prisma.orientador.findUnique({ where: { id: orientadorId, adminId: session.adminId } });
     if (!orientador) {
@@ -132,6 +139,7 @@ export async function POST(request: NextRequest) {
       photoUrl,
       adminId: session.adminId,
       ...(orientadorId ? { orientadores: { create: { orientadorId } } } : {}),
+      ...(formaciones.length > 0 ? { formaciones: { create: formaciones.map((formacion) => ({ formacion })) } } : {}),
     },
     include: studentInclude,
   });
@@ -145,9 +153,9 @@ export async function POST(request: NextRequest) {
     detail: `${student.firstName} ${student.lastName}`,
   });
 
-  // Si la formación cargada coincide con un tipo de arancel ya existente (Yoga, Arte
+  // Si alguna formación cargada coincide con un tipo de arancel ya existente (Yoga, Arte
   // Marcial, etc.), anotarlo solo — ver src/lib/aranceles-server.ts.
-  await autoEnrollByFormacion(student.id, session.adminId, student.formacion);
+  await autoEnrollByFormaciones(student.id, session.adminId, formaciones);
 
   return NextResponse.json({ student: toStudentResponse(student) }, { status: 201 });
 }

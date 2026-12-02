@@ -149,7 +149,7 @@ export function ReceiveMigratedStudentDialog({ open, onClose, onMigrated }: Rece
 
             <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
               <dt className="text-muted-foreground">Formación</dt>
-              <dd>{preview.formacion ?? "—"}</dd>
+              <dd>{preview.formaciones.length > 0 ? preview.formaciones.join(", ") : "—"}</dd>
               <dt className="text-muted-foreground">Graduación actual</dt>
               <dd>
                 {preview.graduacion ?? "—"}

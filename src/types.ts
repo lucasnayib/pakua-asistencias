@@ -49,7 +49,7 @@ export type StudentListItem = {
   firstName: string;
   lastName: string;
   photoUrl: string | null;
-  formacion: string | null;
+  formaciones: string[];
   graduacion: string | null;
   evaluationDate: string | null;
   graduacionDelivered: boolean;
@@ -68,7 +68,7 @@ export type StudentMigrationPreview = {
   firstName: string;
   lastName: string;
   photoUrl: string | null;
-  formacion: string | null;
+  formaciones: string[];
   graduacion: string | null;
   evaluationDate: string | null;
   graduacionDelivered: boolean;
@@ -137,7 +137,7 @@ export type ItineranciaPerson = {
 // graduacion/formacion porque GET .../registrations trae la fila completa del alumno.
 export type ItineranciaRegisteredStudent = ItineranciaPerson & {
   graduacion: string | null;
-  formacion: string | null;
+  formaciones: string[];
   graduacionDelivered: boolean;
   graduacionDeliveredAt: string | null;
   /** Cuándo se marcó presente en la actividad (auto-check-in del alumno). null = no asistió (todavía). */

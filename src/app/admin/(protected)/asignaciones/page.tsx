@@ -6,6 +6,7 @@ import { Select } from "@/components/ui/Select";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
 import { formatTimeRange, getLocalNow } from "@/lib/time";
+import { compareByGraduacionDesc } from "@/lib/graduacion-rank";
 import type { RosterResponse, ScheduleListItem, StudentListItem } from "@/types";
 
 export default function AsignacionesAdminPage() {
@@ -67,9 +68,21 @@ export default function AsignacionesAdminPage() {
     }
   }
 
-  const filteredStudents = students.filter((s) =>
-    `${s.firstName} ${s.lastName}`.toLowerCase().includes(search.toLowerCase())
-  );
+  // Primero los ya asignados a este horario, después los que no — y dentro de cada grupo, de
+  // mayor a menor graduación (mismo criterio que compareByGraduacionDesc, ya usado para listar
+  // alumnos por cinto en otras pantallas).
+  const filteredStudents = students
+    .filter((s) => `${s.firstName} ${s.lastName}`.toLowerCase().includes(search.toLowerCase()))
+    .slice()
+    .sort((a, b) => {
+      const aAssigned = assignedIds.has(a.id);
+      const bAssigned = assignedIds.has(b.id);
+      if (aAssigned !== bAssigned) return aAssigned ? -1 : 1;
+      return compareByGraduacionDesc(
+        { graduacion: a.graduacion, birthDate: a.birthDate, createdAt: new Date(a.createdAt) },
+        { graduacion: b.graduacion, birthDate: b.birthDate, createdAt: new Date(b.createdAt) }
+      );
+    });
 
   return (
     <div className="flex flex-col gap-6">

@@ -27,8 +27,21 @@ const birthDateSchema = z
     { message: "Fecha de nacimiento inválida" }
   );
 
-export const FORMACION_OPTIONS = ["Gym", "Arte Marcial", "Taichi", "Yoga", "Armas de Corte", "Jr"] as const;
-const formacionSchema = z.union([z.enum(FORMACION_OPTIONS), z.literal("")]).optional().nullable();
+// Texto libre por escuela (cada una tiene sus propias actividades) en vez de una lista fija:
+// el autocompletado en el formulario sugiere las formaciones que esa escuela ya usó, pero no
+// impide escribir una nueva. Mismo criterio de "nombre" que graduación/DNI, sin el regex de
+// nombre propio porque acá sí se esperan números/símbolos sueltos (ej. "Kids 6-8").
+const formacionSchema = z.string().trim().min(1).max(60);
+const formacionesSchema = z.array(formacionSchema).max(20);
+
+/** Las reglas especiales de "Gym" (sin graduación, sin orientador, "Fecha de Ingreso" en vez
+ * de "Autorizado") solo aplican cuando Gym es la ÚNICA formación del alumno — apenas se le
+ * agrega otra, pasa a tratarse como un alumno normal (pedido explícito: un alumno de Gym que
+ * también hace Arte Marcial sí tiene graduación/orientador). Comparación insensible a
+ * mayúsculas/espacios porque ahora el nombre es texto libre, no un enum fijo. */
+export function esSoloGym(formaciones: string[]): boolean {
+  return formaciones.length === 1 && formaciones[0].trim().toLowerCase() === "gym";
+}
 
 // Letras (con acentos/ñ), espacios, guiones y apóstrofes — cubre nombres compuestos
 // ("María José", "D'Angelo") sin permitir etiquetas HTML ni símbolos sueltos.
@@ -44,7 +57,7 @@ const optionalNameSchema = z.string().trim().min(1).max(100).regex(nameRegex, "S
 export const studentCreateSchema = z.object({
   firstName: requiredNameSchema,
   lastName: requiredNameSchema,
-  formacion: formacionSchema,
+  formaciones: formacionesSchema,
   graduacion: z.string().trim().max(200).optional().nullable(),
   evaluationDate: z.string().trim().max(20).optional().nullable(),
   graduacionDelivered: z.boolean().optional(),
@@ -57,7 +70,7 @@ export const studentCreateSchema = z.object({
 export const studentUpdateSchema = z.object({
   firstName: optionalNameSchema,
   lastName: optionalNameSchema,
-  formacion: formacionSchema,
+  formaciones: formacionesSchema.optional(),
   graduacion: z.string().trim().max(200).optional().nullable(),
   evaluationDate: z.string().trim().max(20).optional().nullable(),
   graduacionDelivered: z.boolean().optional(),
@@ -378,9 +391,9 @@ export const pagoArancelMonthSchema = z.object({
 // identificar de qué cuota se trata) — antes no se pedía y el pago quedaba con la fecha del
 // momento en que se cargó, en vez de la fecha real del pago.
 // escuelaPorcentaje solo tiene sentido en pagos de categoría FEDERACION (ver el campo
-// homónimo en PagoArancel) — en cualquier otra categoría se ignora. porcentajePagado solo
-// tiene sentido en pagos de categoría CUOTAS marcados como "pago parcial" (1-99: 100 sería un
-// pago completo, no parcial).
+// homónimo en PagoArancel) y porcentajePagado solo en pagos de categoría CUOTAS marcados como
+// "pago parcial" (1-99: 100 sería un pago completo, no parcial). Este schema no conoce la
+// categoría: el POST de pagos/route.ts rechaza cada campo si no corresponde a la actividad.
 export const pagoArancelCreateSchema = pagoArancelMonthSchema.extend({
   date: z.string().regex(dateRegex, "Fecha inválida (YYYY-MM-DD)"),
   amount: z.number().int().min(1, "El monto debe ser mayor a 0").max(100_000_000),
@@ -399,11 +412,14 @@ export const pagoArancelUpdatePorcentajeSchema = pagoArancelMonthSchema.extend({
   escuelaPorcentaje: porcentajeSchema,
 });
 
-// Para marcar un pago parcial (porcentajePagado) como completado: el admin carga cuánto pagó
-// el alumno ahora del resto, que se suma al `amount` ya registrado — ver PATCH en
-// pagos/route.ts.
-export const pagoArancelCompletarSchema = pagoArancelMonthSchema.extend({
-  montoAdicional: z.number().int().min(1, "El monto debe ser mayor a 0").max(100_000_000),
+// Una entrega más de una cuota Parcial: el admin carga cuánto trajo el alumno ahora, la fecha
+// real del cobro y si con esto la cuota queda completa (`completa`, lo decide el admin aunque
+// falte o sobre plata) — ver PATCH en pagos/route.ts. El % ya no se pide: sale del valor de la
+// cuota que fijó la primera entrega (PagoArancel.montoCuota).
+export const pagoArancelEntregaSchema = pagoArancelMonthSchema.extend({
+  date: z.string().regex(dateRegex, "Fecha inválida (YYYY-MM-DD)"),
+  monto: z.number().int().min(1, "El monto debe ser mayor a 0").max(100_000_000),
+  completa: z.boolean(),
 });
 
 export const movimientoFinancieroCreateSchema = z

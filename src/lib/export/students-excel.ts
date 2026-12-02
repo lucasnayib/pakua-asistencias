@@ -5,7 +5,7 @@ import { sanitizeExportCell } from "@/lib/export/sanitize";
 export type StudentExportRow = {
   firstName: string;
   lastName: string;
-  formacion: string | null;
+  formaciones: string[];
   graduacion: string | null;
   evaluationDate: string | null;
   graduacionDelivered: boolean;
@@ -51,7 +51,7 @@ export async function buildStudentsExcelBuffer(
   for (const row of rows) {
     sheet.addRow({
       fullName: sanitizeExportCell(`${row.lastName}, ${row.firstName}`),
-      formacion: row.formacion ?? "",
+      formacion: row.formaciones.join(", "),
       graduacion: sanitizeExportCell(
         row.graduacion ? `${row.graduacion}${row.graduacionDelivered ? " (Entregado)" : ""}` : ""
       ),

@@ -92,7 +92,6 @@ model Student {
   firstName      String
   lastName       String
   photoUrl       String?
-  formacion      String?
   graduacion     String?
   evaluationDate String?
   graduacionDelivered   Boolean @default(false)
@@ -110,9 +109,25 @@ model Student {
   migrations               StudentMigration[]
   aranceles                AlumnoArancel[]
   pagosArancel             PagoArancel[]
+  formaciones              StudentFormacion[]
 
   @@index([lastName, firstName])
   @@index([adminId])
+}
+
+// Antes era un solo campo String? en Student — un alumno puede hacer más de una actividad a
+// la vez (ej. Arte Marcial y Acrobacias), y cada una tiene que poder matchear por separado
+// con autoEnrollByFormaciones (ver src/lib/aranceles-server.ts) y con las reglas especiales de
+// "Gym" (ver esSoloGym en src/lib/validations.ts). `formacion` es uno de FORMACION_OPTIONS.
+model StudentFormacion {
+  id        String   @id @default(cuid())
+  studentId String
+  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  formacion String
+  createdAt DateTime @default(now())
+
+  @@unique([studentId, formacion])
+  @@index([studentId])
 }
 
 // Historial de graduaciones (cintos) anteriores de un alumno. Se completa solo cuando se
@@ -342,9 +357,10 @@ model AlumnoArancel {
   @@index([studentId])
 }
 
-// Un pago: alumno + tipo de arancel + mes. SOLO existen filas para lo efectivamente pagado —
-// "no pagado" es la ausencia de fila, así no hace falta precrear/limpiar nada con una tarea
-// programada (ver src/lib/aranceles-calc.ts).
+// El pago de una cuota: alumno + tipo de arancel + mes. SOLO existen filas para lo que tiene al
+// menos una entrega cobrada — "Adeudada" es la ausencia de fila, así no hace falta
+// precrear/limpiar nada con una tarea programada. Su estado (Pagada / Parcial / Adeudada, ver
+// GLOSSARY.md) lo decide estadoCuota() en src/lib/aranceles-calc.ts, nunca cada pantalla.
 model PagoArancel {
   id            String      @id @default(cuid())
   studentId     String
@@ -354,8 +370,9 @@ model PagoArancel {
   adminId       String // denormalizado a propósito: permite consultas directas del panel/resumen sin pasar por student
   admin         Admin       @relation(fields: [adminId], references: [id])
   month         String // "YYYY-MM"
-  amount        Int // copia del monto de TipoArancel al momento de pagar: si después sube la
-  // cuota, lo ya pagado no cambia retroactivamente.
+  amount        Int // total cobrado hasta ahora: la suma de todas sus `entregas`.
+  // Fecha de la última entrega (la "fecha de la modificación"): es la que se muestra en la lista
+  // de movimientos. Los totales de caja NO usan esta fecha, sino la de cada EntregaPago.
   paidAt    DateTime @default(now())
   createdAt DateTime @default(now())
 
@@ -368,29 +385,51 @@ model PagoArancel {
   escuelaPorcentaje Int?
 
   // Solo aplica a categoria CUOTAS: cuando el admin marca "pago parcial" al cargarlo, acá
-  // queda qué porcentaje de la cuota total representa este pago (ej. 50 = pagó la mitad).
+  // queda qué porcentaje de la cuota total representa la PRIMERA entrega (ej. 30 = pagó el 30%).
   // null = pago completo (el default, y el valor de todos los pagos de antes de que existiera
-  // este campo). No afecta ningún cálculo de totales — `amount` ya es lo efectivamente
-  // cobrado — es solo para que quede registrado que fue parcial y de cuánto.
+  // este campo).
   porcentajePagado Int?
 
-  // Solo tiene sentido cuando porcentajePagado no es null: si el alumno ya terminó de pagar el
-  // resto de la cuota. true por default — un pago completo (porcentajePagado null) siempre
-  // cuenta como terminado, nunca queda "pendiente de completar". Un pago parcial arranca en
-  // false y pasa a true con el PATCH de "completar pago" (ver pagos/route.ts), que además suma
-  // el monto adicional recibido a `amount` — no desbloquea nada que ya estuviera bloqueado por
-  // reciboExportedAt, es un dato aparte.
+  // Valor total de la cuota, calculado UNA vez con regla de 3 a partir de la primera entrega
+  // parcial (monto * 100 / porcentajePagado, redondeado al peso — ver calcularMontoCuota). Las
+  // entregas siguientes solo cargan un monto; el % acumulado y el monto restante salen de acá.
+  // null = pago que nunca fue parcial.
+  montoCuota Int?
+
+  // false = cuota Parcial (todavía falta que el alumno pague el resto). Pasa a true cuando el
+  // admin marca "Este pago completa la cuota" al cargar una entrega — aunque falte plata: el
+  // admin decide, y la diferencia se da por perdonada. Un pago completo siempre es true.
   pagoCompletado Boolean @default(true)
 
-  // Se completa la primera vez que se exporta/imprime el recibo de este pago (ver
-  // /api/aranceles/movimientos/recibo). A partir de ahí el pago queda protegido contra
-  // borrado directo — ya existe un comprobante entregado con estos datos — y desmarcarlo
-  // pasa a requerir una solicitud aprobada por el superadmin (ver AdminRequest).
+  // Se completa la primera vez que se exporta/imprime algún recibo de este pago. Es solo
+  // informativo: el bloqueo contra borrado directo es por entrega (ver
+  // EntregaPago.reciboExportedAt), porque una cuota parcial puede seguir sumando entregas
+  // después de haber impreso el recibo de la primera.
   reciboExportedAt DateTime?
+
+  entregas EntregaPago[]
 
   @@unique([studentId, tipoArancelId, month])
   @@index([adminId, month])
   @@index([studentId])
+}
+
+// Una entrega: cada vez que el alumno trae plata para una misma cuota. Un pago completo tiene
+// una sola entrega; una cuota pagada en partes tiene una por cada parte. La caja de cada mes
+// (Resumen, inicio del panel, Excel) cuenta cada entrega en el mes en que se cobró (`paidAt`,
+// hora de Argentina), no en el mes de la cuota.
+model EntregaPago {
+  id            String      @id @default(cuid())
+  pagoArancelId String
+  pago          PagoArancel @relation(fields: [pagoArancelId], references: [id], onDelete: Cascade)
+  amount        Int
+  paidAt        DateTime
+  createdAt     DateTime    @default(now())
+  // Se completa cuando esta entrega aparece en un recibo exportado: a partir de ahí no se puede
+  // borrar directo, solo con una solicitud aprobada por el superadmin (ver AdminRequest).
+  reciboExportedAt DateTime?
+
+  @@index([pagoArancelId])
 }
 
 // Gastos e ingresos sueltos, no atados a un alumno (alquiler, insumos, donaciones, venta de

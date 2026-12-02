@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/Switch";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { formatDateEs, getLocalNow } from "@/lib/time";
 import { formatMoney } from "@/lib/aranceles-calc";
+import { esSoloGym } from "@/lib/validations";
 import type { StudentGraduationHistoryItem, StudentListItem } from "@/types";
 
 type StudentDetailsDialogProps = {
@@ -18,7 +19,17 @@ type StudentDetailsDialogProps = {
   onChanged: () => void;
 };
 
-type ArancelRow = { id: string; tipoArancelId: string; name: string; amount: number | null; active: boolean; paid: boolean };
+type ArancelRow = {
+  id: string;
+  tipoArancelId: string;
+  name: string;
+  amount: number | null;
+  active: boolean;
+  paid: boolean;
+  // Ver estadoCuota en aranceles-calc.ts. Opcional porque las filas recién creadas acá no lo traen.
+  estado?: "PAGADA" | "PARCIAL" | "ADEUDADA";
+  montoRestante?: number | null;
+};
 type TipoArancelOption = { id: string; name: string; categoria: string; active: boolean };
 
 export function StudentDetailsDialog({ open, student, onClose, onChanged }: StudentDetailsDialogProps) {
@@ -104,7 +115,11 @@ export function StudentDetailsDialog({ open, student, onClose, onChanged }: Stud
         toast.error(data.error ?? "No se pudo actualizar");
         return;
       }
-      setAranceles((current) => current.map((a) => (a.id === row.id ? { ...a, paid: false, amount: null } : a)));
+      // Desmarcar borra solo la última entrega: si la cuota tenía varias, sigue habiendo algo
+      // cobrado, así que se recarga del servidor en vez de suponer que quedó en cero.
+      const refreshed = await fetch(`/api/students/${student.id}/aranceles`).then((r) => r.json()).catch(() => null);
+      if (refreshed?.aranceles) setAranceles(refreshed.aranceles);
+      else setAranceles((current) => current.map((a) => (a.id === row.id ? { ...a, paid: false, amount: null } : a)));
       onChanged();
     } finally {
       setArancelTogglingId(null);
@@ -123,11 +138,11 @@ export function StudentDetailsDialog({ open, student, onClose, onChanged }: Stud
     }
     setArancelTogglingId(markPaidTarget.id);
     try {
-      const month = getLocalNow().date.slice(0, 7);
+      const today = getLocalNow().date;
       const res = await fetch(`/api/students/${student.id}/aranceles/${markPaidTarget.id}/pagos`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ month, amount }),
+        body: JSON.stringify({ month: today.slice(0, 7), date: today, amount }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -135,7 +150,9 @@ export function StudentDetailsDialog({ open, student, onClose, onChanged }: Stud
         return;
       }
       setAranceles((current) =>
-        current.map((a) => (a.id === markPaidTarget.id ? { ...a, paid: true, amount } : a))
+        current.map((a) =>
+          a.id === markPaidTarget.id ? { ...a, paid: true, amount, estado: "PAGADA", montoRestante: 0 } : a
+        )
       );
       setMarkPaidTarget(null);
       setMarkPaidAmount("");
@@ -193,7 +210,7 @@ export function StudentDetailsDialog({ open, student, onClose, onChanged }: Stud
     }
   }
 
-  const isGym = student.formacion === "Gym";
+  const isGym = esSoloGym(student.formaciones);
 
   function openAddForm() {
     setEditingEntry(null);
@@ -395,7 +412,7 @@ export function StudentDetailsDialog({ open, student, onClose, onChanged }: Stud
           <dl className="flex flex-col gap-3 text-sm">
             <div>
               <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Formación</dt>
-              <dd className="mt-0.5">{student.formacion || "—"}</dd>
+              <dd className="mt-0.5">{student.formaciones.length > 0 ? student.formaciones.join(", ") : "—"}</dd>
             </div>
             {!isGym && (
               <div>
@@ -462,12 +479,14 @@ export function StudentDetailsDialog({ open, student, onClose, onChanged }: Stud
               </dt>
               <dd className="mt-0.5">{student.birthDate ? formatDateEs(student.birthDate) : "—"}</dd>
             </div>
-            <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Orientador</dt>
-              <dd className="mt-0.5">
-                {student.orientador ? `${student.orientador.lastName}, ${student.orientador.firstName}` : "—"}
-              </dd>
-            </div>
+            {!isGym && (
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Orientador</dt>
+                <dd className="mt-0.5">
+                  {student.orientador ? `${student.orientador.lastName}, ${student.orientador.firstName}` : "—"}
+                </dd>
+              </div>
+            )}
           </dl>
 
           {!isGym && (
@@ -594,8 +613,16 @@ export function StudentDetailsDialog({ open, student, onClose, onChanged }: Stud
                       )}
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                      <span className={`text-xs ${row.paid ? "text-success" : "text-danger"}`}>
-                        {row.paid ? "Pagado ✓" : "Pendiente"}
+                      <span
+                        className={`text-xs ${
+                          row.estado === "PARCIAL" ? "text-warning" : row.paid ? "text-success" : "text-danger"
+                        }`}
+                      >
+                        {row.estado === "PARCIAL"
+                          ? `Parcial${row.montoRestante ? ` · falta ${formatMoney(row.montoRestante)}` : ""}`
+                          : row.paid
+                            ? "Pagado ✓"
+                            : "Pendiente"}
                       </span>
                       <Switch
                         checked={row.paid}

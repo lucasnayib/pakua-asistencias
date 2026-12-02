@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
 import { logChange } from "@/lib/audit";
 import { solicitarBorradoMovimientoSchema } from "@/lib/validations";
-import { formatMoney } from "@/lib/aranceles-calc";
+import { formatMoney, ordenarEntregas } from "@/lib/aranceles-calc";
 
 // Pide al superadmin que borre un movimiento/pago que ya tiene un recibo exportado (ver
 // reciboExportedAt en el schema) — el admin de la escuela no puede borrarlo directo. Usa el
@@ -27,14 +27,21 @@ export async function POST(request: NextRequest) {
     const pagoId = id.slice("pago:".length);
     const pago = await prisma.pagoArancel.findUnique({
       where: { id: pagoId },
-      include: { student: true, tipoArancel: true },
+      include: { student: true, tipoArancel: true, entregas: true },
     });
     if (!pago || pago.adminId !== session.adminId) {
       return NextResponse.json({ error: "No encontrado" }, { status: 404 });
     }
+    // Lo que se pide borrar es solo la última entrega (ver borrarUltimaEntrega), y el bloqueo
+    // es de esa entrega.
+    const entregas = ordenarEntregas(pago.entregas);
+    const ultima = entregas[entregas.length - 1];
     targetType = "PAGO";
-    targetLabel = `Cuota — ${pago.tipoArancel.name}, ${pago.student.lastName} ${pago.student.firstName} (${formatMoney(pago.amount)})`;
-    locked = Boolean(pago.reciboExportedAt);
+    targetLabel =
+      entregas.length > 1 && ultima
+        ? `Cuota — ${pago.tipoArancel.name}, ${pago.student.lastName} ${pago.student.firstName}: entrega ${entregas.length} (${formatMoney(ultima.amount)})`
+        : `Cuota — ${pago.tipoArancel.name}, ${pago.student.lastName} ${pago.student.firstName} (${formatMoney(pago.amount)})`;
+    locked = Boolean(ultima ? ultima.reciboExportedAt : pago.reciboExportedAt);
   } else {
     const movimiento = await prisma.movimientoFinanciero.findUnique({ where: { id, adminId: session.adminId } });
     if (!movimiento) {

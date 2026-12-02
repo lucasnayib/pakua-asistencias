@@ -10,7 +10,10 @@ async function loadActivity(id: string, adminId: string) {
   return prisma.itineranciaActivity.findUnique({
     where: { id, adminId },
     include: {
-      studentRegistrations: { include: { student: true }, orderBy: { student: { lastName: "asc" } } },
+      studentRegistrations: {
+        include: { student: { include: { formaciones: true } } },
+        orderBy: { student: { lastName: "asc" } },
+      },
     },
   });
 }
@@ -29,7 +32,11 @@ export async function GET(_request: NextRequest, { params }: Params) {
   }
 
   return NextResponse.json({
-    students: activity.studentRegistrations.map((r) => ({ ...r.student, attendedAt: r.attendedAt })),
+    students: activity.studentRegistrations.map((r) => ({
+      ...r.student,
+      formaciones: r.student.formaciones.map((f) => f.formacion),
+      attendedAt: r.attendedAt,
+    })),
   });
 }
 

@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
 import { logChange } from "@/lib/audit";
+import { calcularMontoCuota, estadoCuota, formatMoney, ordenarEntregas } from "@/lib/aranceles-calc";
+import { borrarUltimaEntrega } from "@/lib/aranceles-server";
 import {
-  pagoArancelCompletarSchema,
   pagoArancelCreateSchema,
+  pagoArancelEntregaSchema,
   pagoArancelMonthSchema,
   pagoArancelUpdatePorcentajeSchema,
 } from "@/lib/validations";
@@ -20,6 +22,21 @@ async function loadEnrollment(id: string, alumnoArancelId: string, adminId: stri
   return enrollment;
 }
 
+function findPago(studentId: string, tipoArancelId: string, month: string) {
+  return prisma.pagoArancel.findUnique({
+    where: { studentId_tipoArancelId_month: { studentId, tipoArancelId, month } },
+  });
+}
+
+// La fecha llega como "YYYY-MM-DD" (fecha real del cobro); se guarda a las 12:00 UTC (09:00 en
+// Argentina) para que nunca caiga en el día anterior o siguiente al pasarla a hora local.
+function fechaDeCobro(date: string): Date {
+  return new Date(`${date}T12:00:00.000Z`);
+}
+
+// Registra el pago de una cuota con su primera entrega. Si es parcial, esa entrega fija el
+// valor de la cuota por regla de 3 (ver calcularMontoCuota); las entregas siguientes van por
+// el PATCH de abajo.
 export async function POST(request: NextRequest, { params }: Params) {
   const session = await requireAdmin();
   if (session instanceof NextResponse) return session;
@@ -35,31 +52,54 @@ export async function POST(request: NextRequest, { params }: Params) {
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Datos inválidos" }, { status: 400 });
   }
+  const { month, date, amount, porcentajePagado } = parsed.data;
+  const categoria = enrollment.tipoArancel.categoria;
 
-  // El monto ya no sale de un precio fijo de la actividad: lo escribe el admin acá mismo, cada
-  // vez (ver pagoArancelCreateSchema). Si ya existe un pago para ese mes, no se pisa su monto
-  // histórico con el nuevo valor recibido.
-  const pago = await prisma.pagoArancel.upsert({
-    where: {
-      studentId_tipoArancelId_month: {
-        studentId: id,
-        tipoArancelId: enrollment.tipoArancelId,
-        month: parsed.data.month,
+  if (porcentajePagado != null && categoria !== "CUOTAS") {
+    return NextResponse.json({ error: "Solo las cuotas se pueden pagar en partes" }, { status: 400 });
+  }
+  if (parsed.data.escuelaPorcentaje != null && categoria !== "FEDERACION") {
+    return NextResponse.json(
+      { error: "El % para la escuela solo corresponde a pagos de Federación" },
+      { status: 400 }
+    );
+  }
+  // Federación sin % explícito: el configurado en la actividad. Se guarda en el pago, así queda
+  // fijo aunque la actividad cambie después.
+  const escuelaPorcentaje =
+    categoria === "FEDERACION"
+      ? (parsed.data.escuelaPorcentaje ?? enrollment.tipoArancel.federacionPorcentaje ?? null)
+      : null;
+
+  const existing = await findPago(id, enrollment.tipoArancelId, month);
+  if (existing) {
+    return NextResponse.json(
+      {
+        error:
+          estadoCuota(existing) === "PARCIAL"
+            ? "Esta cuota ya tiene un pago parcial: cargá el resto con \"Agregar entrega\""
+            : "Esta cuota ya está pagada",
       },
-    },
-    update: {},
-    create: {
+      { status: 409 }
+    );
+  }
+
+  const paidAt = fechaDeCobro(date);
+  const pago = await prisma.pagoArancel.create({
+    data: {
       studentId: id,
       tipoArancelId: enrollment.tipoArancelId,
       adminId: session.adminId,
-      month: parsed.data.month,
-      paidAt: new Date(`${parsed.data.date}T12:00:00.000Z`),
-      amount: parsed.data.amount,
-      escuelaPorcentaje: parsed.data.escuelaPorcentaje,
-      porcentajePagado: parsed.data.porcentajePagado,
-      // Un pago parcial arranca sin completar: recién se marca `pagoCompletado` cuando el
-      // alumno termina de pagar el resto (ver PATCH "completar" más abajo).
-      pagoCompletado: parsed.data.porcentajePagado == null,
+      month,
+      paidAt,
+      amount,
+      escuelaPorcentaje,
+      porcentajePagado: porcentajePagado ?? null,
+      montoCuota: porcentajePagado != null ? calcularMontoCuota(amount, porcentajePagado) : null,
+      // Un pago parcial arranca Parcial: recién pasa a Pagada cuando el admin marca que una
+      // entrega completa la cuota (ver PATCH más abajo).
+      pagoCompletado: porcentajePagado == null,
+      entregas: { create: { amount, paidAt } },
     },
   });
 
@@ -69,16 +109,17 @@ export async function POST(request: NextRequest, { params }: Params) {
     action: "MARK_ARANCEL_PAID",
     entity: "PagoArancel",
     entityId: pago.id,
-    detail: `${enrollment.student.lastName}, ${enrollment.student.firstName} -> ${enrollment.tipoArancel.name} (${parsed.data.month})`,
+    detail: `${enrollment.student.lastName}, ${enrollment.student.firstName} -> ${enrollment.tipoArancel.name} (${month})${
+      porcentajePagado != null ? ` parcial ${porcentajePagado}%` : ""
+    }`,
   });
 
   return NextResponse.json({ pago }, { status: 201 });
 }
 
 // Dos usos distintos bajo el mismo PATCH, según qué campo llegue en el body:
+// - monto: agregar una entrega a una cuota Parcial (ver pagoArancelEntregaSchema).
 // - escuelaPorcentaje: cargar (o corregir) a posteriori el % de un pago de FEDERACION.
-// - montoAdicional: marcar un pago parcial (CUOTAS) como completado, sumando lo que el alumno
-//   terminó de pagar del resto — ver pagoArancelCompletarSchema.
 export async function PATCH(request: NextRequest, { params }: Params) {
   const session = await requireAdmin();
   if (session instanceof NextResponse) return session;
@@ -90,37 +131,48 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   }
 
   const body = await request.json().catch(() => null);
+  const alumno = `${enrollment.student.lastName}, ${enrollment.student.firstName}`;
 
-  if (body && typeof body === "object" && "montoAdicional" in body) {
-    const parsed = pagoArancelCompletarSchema.safeParse(body);
+  if (body && typeof body === "object" && "monto" in body) {
+    const parsed = pagoArancelEntregaSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Datos inválidos" }, { status: 400 });
     }
+    const { month, date, monto, completa } = parsed.data;
 
     const existingPago = await prisma.pagoArancel.findUnique({
-      where: {
-        studentId_tipoArancelId_month: { studentId: id, tipoArancelId: enrollment.tipoArancelId, month: parsed.data.month },
-      },
+      where: { studentId_tipoArancelId_month: { studentId: id, tipoArancelId: enrollment.tipoArancelId, month } },
+      include: { entregas: true },
     });
     if (!existingPago) {
       return NextResponse.json({ error: "No hay un pago para ese mes" }, { status: 404 });
     }
-    if (existingPago.porcentajePagado == null || existingPago.pagoCompletado) {
+    if (estadoCuota(existingPago) !== "PARCIAL") {
       return NextResponse.json({ error: "Esta cuota no tiene un pago parcial pendiente de completar" }, { status: 409 });
     }
 
+    const paidAt = fechaDeCobro(date);
+    // La fecha del pago es la de su última entrega en orden de cobro (normalmente la que se
+    // está cargando ahora, salvo que se cargue una entrega con fecha anterior).
+    const ultimaFecha = ordenarEntregas([...existingPago.entregas, { paidAt, amount: monto }]).at(-1)!.paidAt;
+
     const pago = await prisma.pagoArancel.update({
       where: { id: existingPago.id },
-      data: { amount: existingPago.amount + parsed.data.montoAdicional, pagoCompletado: true },
+      data: {
+        amount: existingPago.amount + monto,
+        paidAt: ultimaFecha,
+        pagoCompletado: completa,
+        entregas: { create: { amount: monto, paidAt } },
+      },
     });
 
     await logChange({
       actor: session.displayName,
       adminId: session.adminId,
-      action: "COMPLETE_ARANCEL_PAGO_PARCIAL",
+      action: completa ? "COMPLETE_ARANCEL_PAGO_PARCIAL" : "ADD_ARANCEL_ENTREGA",
       entity: "PagoArancel",
       entityId: pago.id,
-      detail: `${enrollment.student.lastName}, ${enrollment.student.firstName} -> ${enrollment.tipoArancel.name} (${parsed.data.month}): +$${parsed.data.montoAdicional}`,
+      detail: `${alumno} -> ${enrollment.tipoArancel.name} (${month}): +${formatMoney(monto)}${completa ? " (completa la cuota)" : ""}`,
     });
 
     return NextResponse.json({ pago });
@@ -130,12 +182,14 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Datos inválidos" }, { status: 400 });
   }
+  if (enrollment.tipoArancel.categoria !== "FEDERACION") {
+    return NextResponse.json(
+      { error: "El % para la escuela solo corresponde a pagos de Federación" },
+      { status: 400 }
+    );
+  }
 
-  const existingPago = await prisma.pagoArancel.findUnique({
-    where: {
-      studentId_tipoArancelId_month: { studentId: id, tipoArancelId: enrollment.tipoArancelId, month: parsed.data.month },
-    },
-  });
+  const existingPago = await findPago(id, enrollment.tipoArancelId, parsed.data.month);
   if (!existingPago) {
     return NextResponse.json({ error: "No hay un pago para ese mes" }, { status: 404 });
   }
@@ -151,12 +205,14 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     action: "UPDATE_ARANCEL_ESCUELA_PORCENTAJE",
     entity: "PagoArancel",
     entityId: pago.id,
-    detail: `${enrollment.student.lastName}, ${enrollment.student.firstName} -> ${enrollment.tipoArancel.name} (${parsed.data.month}): ${parsed.data.escuelaPorcentaje}%`,
+    detail: `${alumno} -> ${enrollment.tipoArancel.name} (${parsed.data.month}): ${parsed.data.escuelaPorcentaje}%`,
   });
 
   return NextResponse.json({ pago });
 }
 
+// "Desmarcar": borra solo la última entrega de la cuota (ver borrarUltimaEntrega). Si era la
+// única, la cuota vuelve a Adeudada; si quedan otras, vuelve a Parcial.
 export async function DELETE(request: NextRequest, { params }: Params) {
   const session = await requireAdmin();
   if (session instanceof NextResponse) return session;
@@ -173,32 +229,35 @@ export async function DELETE(request: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Mes inválido" }, { status: 400 });
   }
 
-  const existingPago = await prisma.pagoArancel.findUnique({
-    where: {
-      studentId_tipoArancelId_month: { studentId: id, tipoArancelId: enrollment.tipoArancelId, month: parsed.data.month },
-    },
-  });
+  const existingPago = await findPago(id, enrollment.tipoArancelId, parsed.data.month);
+  if (!existingPago) {
+    return NextResponse.json({ ok: true });
+  }
 
-  // Ya se exportó un recibo de esta cuota: no se puede desmarcar directo, hay que pedírselo al
-  // superadmin (ver AdminRequest y POST /api/aranceles/movimientos/solicitudes).
-  if (existingPago?.reciboExportedAt) {
+  const result = await borrarUltimaEntrega(existingPago.id);
+
+  // La última entrega ya salió en un recibo exportado: no se puede desmarcar directo, hay que
+  // pedírselo al superadmin (ver AdminRequest y POST /api/aranceles/movimientos/solicitudes).
+  if (result.resultado === "BLOQUEADA") {
     return NextResponse.json(
-      { error: "Esta cuota ya tiene un recibo exportado y no se puede desmarcar directamente. Pedí su borrado al superadmin." },
+      {
+        error:
+          "La última entrega de esta cuota ya salió en un recibo exportado y no se puede desmarcar directamente. Pedí su borrado al superadmin.",
+      },
       { status: 409 }
     );
   }
 
-  await prisma.pagoArancel.deleteMany({
-    where: { studentId: id, tipoArancelId: enrollment.tipoArancelId, month: parsed.data.month },
-  });
+  if (result.resultado !== "SIN_PAGO") {
+    await logChange({
+      actor: session.displayName,
+      adminId: session.adminId,
+      action: result.resultado === "PAGO_BORRADO" ? "UNMARK_ARANCEL_PAID" : "DELETE_ARANCEL_ENTREGA",
+      entity: "PagoArancel",
+      entityId: existingPago.id,
+      detail: `${enrollment.student.lastName}, ${enrollment.student.firstName} -> ${enrollment.tipoArancel.name} (${parsed.data.month}): -${formatMoney(result.montoBorrado)}`,
+    });
+  }
 
-  await logChange({
-    actor: session.displayName,
-    adminId: session.adminId,
-    action: "UNMARK_ARANCEL_PAID",
-    entity: "PagoArancel",
-    detail: `${enrollment.student.lastName}, ${enrollment.student.firstName} -> ${enrollment.tipoArancel.name} (${parsed.data.month})`,
-  });
-
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, resultado: result.resultado });
 }
