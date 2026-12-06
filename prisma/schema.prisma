@@ -279,6 +279,7 @@ model ItineranciaActivity {
   description String?
   category    String // "EVALUACION" | "SEMINARIO" | "CURSO" | "COMPENSATORIOS" | "CLASES_ESPECIALES"
   location    String? // "CORDOBA" | "ALTA_GRACIA" — null en actividades creadas antes de este campo
+  maestroItinerante String? // nombre del maestro a cargo — completa la columna "Maestro" en las planillas
   date        String // "YYYY-MM-DD"
   startTime   String // "HH:mm"
   endTime     String // "HH:mm"

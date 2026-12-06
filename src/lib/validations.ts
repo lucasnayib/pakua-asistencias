@@ -190,6 +190,7 @@ export const itineranciaActivityUpsertSchema = z
     description: z.string().trim().max(2000).optional().nullable(),
     category: itineranciaCategorySchema,
     location: itineranciaLocationSchema,
+    maestroItinerante: z.string().trim().max(150).optional().nullable(),
     date: z.string().regex(dateRegex, "Fecha inválida (YYYY-MM-DD)"),
     startTime: z.string().regex(timeRegex, "Hora de inicio inválida (HH:mm)"),
     endTime: z.string().regex(timeRegex, "Hora de fin inválida (HH:mm)"),

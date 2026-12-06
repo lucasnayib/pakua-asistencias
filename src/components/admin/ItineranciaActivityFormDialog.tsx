@@ -37,6 +37,7 @@ export function ItineranciaActivityFormDialog({
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState<ItineranciaCategory>("EVALUACION");
   const [location, setLocation] = useState<ItineranciaLocation>("CORDOBA");
+  const [maestroItinerante, setMaestroItinerante] = useState("");
   const [date, setDate] = useState("");
   const [startTime, setStartTime] = useState("09:00");
   const [endTime, setEndTime] = useState("10:00");
@@ -49,6 +50,7 @@ export function ItineranciaActivityFormDialog({
       setDescription(activity?.description ?? "");
       setCategory(activity?.category ?? "EVALUACION");
       setLocation(activity?.location ?? "CORDOBA");
+      setMaestroItinerante(activity?.maestroItinerante ?? "");
       setDate(activity?.date ?? "");
       setStartTime(activity?.startTime ?? "09:00");
       setEndTime(activity?.endTime ?? "10:00");
@@ -78,6 +80,7 @@ export function ItineranciaActivityFormDialog({
             description: description || null,
             category,
             location,
+            maestroItinerante: maestroItinerante.trim() || null,
             date,
             startTime,
             endTime,
@@ -141,6 +144,12 @@ export function ItineranciaActivityFormDialog({
             ))}
           </select>
         </div>
+
+        <Input
+          label="Maestro Itinerante (opcional)"
+          value={maestroItinerante}
+          onChange={(e) => setMaestroItinerante(e.target.value)}
+        />
 
         <div className="flex flex-col gap-1.5 text-sm">
           <span className="font-medium">Descripción (opcional)</span>

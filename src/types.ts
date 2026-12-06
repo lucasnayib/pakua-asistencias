@@ -116,6 +116,7 @@ export type ItineranciaActivityListItem = {
   description: string | null;
   category: ItineranciaCategory;
   location: ItineranciaLocation | null;
+  maestroItinerante: string | null;
   date: string;
   startTime: string;
   endTime: string;

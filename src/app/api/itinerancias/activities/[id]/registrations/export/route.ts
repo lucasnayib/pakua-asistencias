@@ -4,8 +4,19 @@ import { requireAdmin } from "@/lib/auth";
 import { requireItineranciaAdminAccess } from "@/lib/itinerancias";
 import { buildStudentsExcelBuffer } from "@/lib/export/students-excel";
 import { buildItineranciaPlanillaPdfBuffer } from "@/lib/export/itinerancia-planilla-pdf";
+import { buildItineranciaCompensatorioExcelBuffer } from "@/lib/export/itinerancia-compensatorio-excel";
+import { buildItineranciaCursoExcelBuffer } from "@/lib/export/itinerancia-curso-excel";
+import { planillaFormatForCategory } from "@/lib/itinerancia-planilla";
 import { logChange } from "@/lib/audit";
 import { slugify } from "@/lib/slug";
+
+const CATEGORY_LABELS: Record<string, string> = {
+  EVALUACION: "Evaluación",
+  SEMINARIO: "Seminario",
+  CURSO: "Curso",
+  COMPENSATORIOS: "Compensatorios",
+  CLASES_ESPECIALES: "Clases Especiales",
+};
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -57,22 +68,48 @@ export async function GET(request: NextRequest, { params }: Params) {
 
   const format = request.nextUrl.searchParams.get("format");
   const isPlanilla = format === "planilla";
+  // Qué plantilla de planilla le corresponde a esta actividad según su categoría — ver
+  // src/lib/itinerancia-planilla.ts. Evaluación sigue con la grilla PDF de siempre;
+  // Compensatorios/Seminario tienen su propia tabla PDF; Curso/Clases Especiales usan una
+  // plantilla Excel en vez de PDF.
+  const planillaFormat = planillaFormatForCategory(activity.category);
 
-  // El Excel sigue listando a todos los inscriptos (sirve como control de quién se anotó); la
-  // planilla evaluatoria en PDF, en cambio, es la que se usa en el evento para evaluar — solo
-  // tiene sentido con los alumnos que efectivamente se presentaron (marcaron asistencia).
+  // El Excel "roster" sigue listando a todos los inscriptos (sirve como control de quién se
+  // anotó); la planilla evaluatoria, en cambio, es la que se usa en el evento para evaluar —
+  // solo tiene sentido con los alumnos que efectivamente se presentaron (marcaron asistencia).
   const rows = isPlanilla
     ? registrations.filter((r) => r.attendedAt !== null).map(toExportRow)
     : registrations.map(toExportRow);
 
   // Esta exportación es el roster de inscriptos a UNA actividad puntual, no el listado de
   // alumnos de la escuela — el historial de graduaciones no aplica acá, por eso va vacío.
-  const buffer = isPlanilla
-    ? await buildItineranciaPlanillaPdfBuffer(rows, activity.date)
-    : await buildStudentsExcelBuffer(rows, []);
-  const filename = isPlanilla
-    ? `planilla_${slugify(activity.title)}.pdf`
-    : `itinerancia_${slugify(activity.title)}.xlsx`;
+  let buffer: Buffer;
+  let filename: string;
+  let contentType: string;
+  if (!isPlanilla) {
+    buffer = await buildStudentsExcelBuffer(rows, []);
+    filename = `itinerancia_${slugify(activity.title)}.xlsx`;
+    contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  } else if (planillaFormat === "xlsx-curso") {
+    buffer = await buildItineranciaCursoExcelBuffer(rows, activity.date, activity.title, activity.maestroItinerante);
+    filename = `planilla_${slugify(activity.title)}.xlsx`;
+    contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  } else if (planillaFormat === "xlsx-compensatorio") {
+    const title = `ASISTENCIAS DE ${(CATEGORY_LABELS[activity.category] ?? activity.category).toUpperCase()}`;
+    buffer = await buildItineranciaCompensatorioExcelBuffer(
+      rows,
+      activity.date,
+      title,
+      activity.title,
+      activity.maestroItinerante
+    );
+    filename = `planilla_${slugify(activity.title)}.xlsx`;
+    contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  } else {
+    buffer = await buildItineranciaPlanillaPdfBuffer(rows, activity.date);
+    filename = `planilla_${slugify(activity.title)}.pdf`;
+    contentType = "application/pdf";
+  }
 
   await logChange({
     actor: session.displayName,
@@ -86,9 +123,7 @@ export async function GET(request: NextRequest, { params }: Params) {
   return new NextResponse(new Uint8Array(buffer), {
     status: 200,
     headers: {
-      "Content-Type": isPlanilla
-        ? "application/pdf"
-        : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Type": contentType,
       "Content-Disposition": `attachment; filename="${filename}"`,
     },
   });

@@ -221,22 +221,35 @@ export function ItineranciasClient({ adminId }: ItineranciasClientProps) {
                 {activity.description && <p className="mt-1 text-sm">{activity.description}</p>}
               </div>
 
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-                {matches.map((student) => {
-                  const registered = activity.registeredStudentIds.includes(student.id);
+              {(() => {
+                // Como la inscripción no se puede deshacer, un alumno ya anotado no tiene nada
+                // para hacer acá — en vez de mostrarlo deshabilitado ocupando lugar, se saca de
+                // la vista para dejarle el espacio a los que todavía no se anotaron.
+                const pendingMatches = matches.filter((s) => !activity.registeredStudentIds.includes(s.id));
+                if (pendingMatches.length === 0) {
                   return (
-                    <StudentCard
-                      key={student.id}
-                      firstName={student.firstName}
-                      lastName={student.lastName}
-                      photoUrl={student.photoUrl}
-                      present={registered}
-                      disabled={registered}
-                      onClick={() => setPending({ activity, student })}
-                    />
+                    <p className="text-sm text-muted-foreground">
+                      {matches.length === 1
+                        ? "Ya estás inscripto/a en esta actividad."
+                        : "Ya están todos inscriptos en esta actividad."}
+                    </p>
                   );
-                })}
-              </div>
+                }
+                return (
+                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                    {pendingMatches.map((student) => (
+                      <StudentCard
+                        key={student.id}
+                        firstName={student.firstName}
+                        lastName={student.lastName}
+                        photoUrl={student.photoUrl}
+                        present={false}
+                        onClick={() => setPending({ activity, student })}
+                      />
+                    ))}
+                  </div>
+                );
+              })()}
             </Card>
           ))
         )}

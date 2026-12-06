@@ -61,6 +61,9 @@ export function ItineranciaActivityList({
           {formatDateEs(a.date)} · {formatTimeRange(a.startTime, a.endTime)}
         </p>
         {a.location && <p className="text-xs text-muted-foreground">{LOCATION_LABELS[a.location] ?? a.location}</p>}
+        {a.maestroItinerante && (
+          <p className="text-xs text-muted-foreground">Maestro: {a.maestroItinerante}</p>
+        )}
         <p className="text-xs text-muted-foreground">{a._count.studentRegistrations} alumno(s) anotados</p>
         <div className="mt-1 flex flex-wrap gap-2 text-xs">
           <button className="text-muted-foreground hover:underline" onClick={() => onEdit(a)}>
@@ -69,14 +72,11 @@ export function ItineranciaActivityList({
           <button className="text-muted-foreground hover:underline" onClick={() => onOpenRegistrations(a)}>
             Ver inscriptos
           </button>
-          <a className="text-muted-foreground hover:underline" href={`/api/itinerancias/activities/${a.id}/registrations/export`}>
-            Exportar
-          </a>
           <a
             className="text-muted-foreground hover:underline"
             href={`/api/itinerancias/activities/${a.id}/registrations/export?format=planilla`}
           >
-            Planilla (PDF)
+            Planilla
           </a>
           <button className="text-danger hover:underline" onClick={() => onDelete(a)}>
             Eliminar
