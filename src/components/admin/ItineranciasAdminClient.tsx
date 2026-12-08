@@ -10,15 +10,26 @@ import { ItineranciaCalendarView } from "@/components/admin/ItineranciaCalendarV
 import { ItineranciaActivityList } from "@/components/admin/ItineranciaActivityList";
 import { ItineranciaClosePeriodDialog } from "@/components/admin/ItineranciaClosePeriodDialog";
 import { useItineranciaActivityDialogs } from "@/components/admin/useItineranciaActivityDialogs";
-import type { ItineranciaActivityListItem } from "@/types";
+import type { ItineranciaActivityListItem, ItineranciaCategory } from "@/types";
 
 type ViewMode = "list" | "calendar";
+type CategoryFilter = ItineranciaCategory | "TODAS";
+
+const CATEGORY_FILTERS: { id: CategoryFilter; label: string }[] = [
+  { id: "TODAS", label: "Todas" },
+  { id: "CURSO", label: "Curso" },
+  { id: "SEMINARIO", label: "Seminario" },
+  { id: "EVALUACION", label: "Evaluación" },
+  { id: "COMPENSATORIOS", label: "Compensatorios" },
+  { id: "CLASES_ESPECIALES", label: "Clases Especiales" },
+];
 
 export function ItineranciasAdminClient() {
   const [activities, setActivities] = useState<ItineranciaActivityListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("TODAS");
   const [closePeriodOpen, setClosePeriodOpen] = useState(false);
 
   const loadActivities = useCallback(() => {
@@ -37,9 +48,11 @@ export function ItineranciasAdminClient() {
     useItineranciaActivityDialogs(loadActivities);
 
   const query = search.trim().toLowerCase();
-  const filteredActivities = query
-    ? activities.filter((a) => a.title.toLowerCase().includes(query))
-    : activities;
+  const filteredActivities = activities.filter(
+    (a) =>
+      (categoryFilter === "TODAS" || a.category === categoryFilter) &&
+      (!query || a.title.toLowerCase().includes(query))
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -93,6 +106,23 @@ export function ItineranciasAdminClient() {
         onChange={(e) => setSearch(e.target.value)}
         className="max-w-sm"
       />
+
+      <div className="flex flex-wrap gap-1.5">
+        {CATEGORY_FILTERS.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            onClick={() => setCategoryFilter(f.id)}
+            className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+              categoryFilter === f.id
+                ? "bg-accent text-accent-foreground"
+                : "bg-surface-2 text-foreground hover:bg-surface-2/80"
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
 
       {loading ? (
         <div className="flex items-center gap-2 py-12 text-sm text-muted-foreground">
