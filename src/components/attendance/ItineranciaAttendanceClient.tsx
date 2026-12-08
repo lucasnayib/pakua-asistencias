@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { StudentCard } from "@/components/students/StudentCard";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Card } from "@/components/ui/Card";
-import { Input } from "@/components/ui/Input";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { Spinner } from "@/components/ui/Spinner";
 import { formatTimeRange, getLocalNow } from "@/lib/time";
 import { getCurrentLocation } from "@/lib/geolocation-client";
@@ -178,14 +178,7 @@ export function ItineranciaAttendanceClient({ adminId }: ItineranciaAttendanceCl
         </p>
       </div>
 
-      <Input
-        type="date"
-        label="Fecha"
-        value={date}
-        max={todayIso}
-        onChange={(e) => setDate(e.target.value)}
-        className="w-auto"
-      />
+      <DatePicker label="Fecha" value={date} max={todayIso} onChange={setDate} className="w-auto" />
 
       {loading ? (
         <div className="flex flex-1 items-center justify-center gap-2 p-8 text-sm text-muted-foreground">

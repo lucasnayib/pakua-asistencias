@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { Select } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -435,13 +436,10 @@ export function StudentDetailsDialog({ open, student, onClose, onChanged }: Stud
                     onSubmit={handleCurrentDeliverySubmit}
                     className="mt-2 flex flex-col gap-2 rounded-lg border border-border p-3"
                   >
-                    <Input
+                    <DatePicker
                       label="¿Cuándo fue entregado?"
-                      type="date"
                       value={currentDeliveryDraft}
-                      onChange={(e) => setCurrentDeliveryDraft(e.target.value)}
-                      required
-                      autoFocus
+                      onChange={setCurrentDeliveryDraft}
                     />
                     <div className="mt-1 flex justify-end gap-2">
                       <Button
@@ -556,21 +554,17 @@ export function StudentDetailsDialog({ open, student, onClose, onChanged }: Stud
                     onChange={(e) => setFormGraduacion(e.target.value)}
                     required
                   />
-                  <Input
+                  <DatePicker
                     label="¿Cuándo fue Autorizado?"
-                    type="date"
                     value={formAuthorizedAt}
-                    onChange={(e) => setFormAuthorizedAt(e.target.value)}
+                    onChange={setFormAuthorizedAt}
                   />
                   <Switch checked={formDelivered} onChange={setFormDelivered} label="Entregado" />
                   {formDelivered && (
-                    <Input
+                    <DatePicker
                       label="¿Cuándo fue entregado?"
-                      type="date"
                       value={formDeliveredAt}
-                      onChange={(e) => setFormDeliveredAt(e.target.value)}
-                      required
-                      autoFocus
+                      onChange={setFormDeliveredAt}
                     />
                   )}
                   {formError && <p className="text-xs text-danger">{formError}</p>}

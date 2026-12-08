@@ -3,7 +3,7 @@
 import { Fragment, FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { Spinner } from "@/components/ui/Spinner";
 import { Switch } from "@/components/ui/Switch";
 import { ItineranciaGraduationDialog } from "@/components/admin/ItineranciaGraduationDialog";
@@ -234,13 +234,10 @@ export function ItineranciaRegistrationsDialog({
                                 onSubmit={handleDeliverySubmit}
                                 className="flex flex-col gap-2 rounded-lg border border-border p-3 sm:max-w-xs"
                               >
-                                <Input
+                                <DatePicker
                                   label="¿Cuándo fue entregado?"
-                                  type="date"
                                   value={deliveryDraft}
-                                  onChange={(e) => setDeliveryDraft(e.target.value)}
-                                  required
-                                  autoFocus
+                                  onChange={setDeliveryDraft}
                                 />
                                 <div className="mt-1 flex justify-end gap-2">
                                   <Button

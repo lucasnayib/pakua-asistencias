@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { Switch } from "@/components/ui/Switch";
 import { formatDateEs } from "@/lib/time";
 import type { ItineranciaRegisteredStudent } from "@/types";
@@ -112,13 +113,7 @@ export function ItineranciaGraduationDialog({
         </p>
         <Switch checked={delivered} onChange={setDelivered} label="Entregado" />
         {delivered && (
-          <Input
-            label="¿Cuándo fue entregado?"
-            type="date"
-            value={deliveredAt}
-            onChange={(e) => setDeliveredAt(e.target.value)}
-            required
-          />
+          <DatePicker label="¿Cuándo fue entregado?" value={deliveredAt} onChange={setDeliveredAt} />
         )}
         {error && <p className="text-xs text-danger">{error}</p>}
         <div className="mt-1 flex justify-end gap-2">

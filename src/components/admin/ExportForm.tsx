@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { Select } from "@/components/ui/Select";
 import { useExportDownload, type ExportFormat } from "@/hooks/useExportDownload";
 import { formatTimeRange, getLocalNow } from "@/lib/time";
@@ -30,8 +30,8 @@ export function ExportForm({ schedules }: { schedules: ScheduleOption[] }) {
       }}
       className="flex flex-wrap items-end gap-3"
     >
-      <Input type="date" label="Desde" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} required />
-      <Input type="date" label="Hasta" value={dateTo} onChange={(e) => setDateTo(e.target.value)} required />
+      <DatePicker label="Desde" value={dateFrom} onChange={setDateFrom} />
+      <DatePicker label="Hasta" value={dateTo} onChange={setDateTo} />
       <Select label="Horario" value={scheduleId} onChange={(e) => setScheduleId(e.target.value)} className="w-56">
         <option value="">Todos los horarios</option>
         {schedules.map((s) => (

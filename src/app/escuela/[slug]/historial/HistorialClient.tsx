@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { AppHeader } from "@/components/layout/AppHeader";
-import { Input } from "@/components/ui/Input";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { ExportButton } from "@/components/export/ExportButton";
@@ -76,8 +76,8 @@ export function HistorialClient({ slug, adminId }: HistorialClientProps) {
         </div>
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Input type="date" label="Desde" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
-          <Input type="date" label="Hasta" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+          <DatePicker label="Desde" value={dateFrom} onChange={setDateFrom} />
+          <DatePicker label="Hasta" value={dateTo} onChange={setDateTo} />
           <Select label="Alumno" value={studentId} onChange={(e) => setStudentId(e.target.value)}>
             <option value="">Todos</option>
             {students.map((s) => (

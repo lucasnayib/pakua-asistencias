@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { DatePicker } from "@/components/ui/DatePicker";
 import type { ItineranciaActivityListItem, ItineranciaCategory, ItineranciaLocation } from "@/types";
 
 const CATEGORY_OPTIONS: { value: ItineranciaCategory; label: string }[] = [
@@ -161,7 +162,7 @@ export function ItineranciaActivityFormDialog({
           />
         </div>
 
-        <Input type="date" label="Fecha" value={date} onChange={(e) => setDate(e.target.value)} required />
+        <DatePicker label="Fecha" value={date} onChange={setDate} />
 
         <div className="grid grid-cols-2 gap-3">
           <Input

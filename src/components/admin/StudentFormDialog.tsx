@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { Select } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
 import { esSoloGym } from "@/lib/validations";
@@ -257,23 +258,20 @@ export function StudentFormDialog({ open, student, orientadores, onClose, onSave
             />
             <Switch checked={graduacionDelivered} onChange={setGraduacionDelivered} label="Entregado" />
             {graduacionDelivered && (
-              <Input
+              <DatePicker
                 label="¿Cuándo fue entregado?"
-                type="date"
                 max={TODAY}
                 value={graduacionDeliveredAt}
-                onChange={(e) => setGraduacionDeliveredAt(e.target.value)}
-                required
+                onChange={setGraduacionDeliveredAt}
               />
             )}
           </>
         )}
-        <Input
+        <DatePicker
           label={isGym ? "Fecha de Ingreso" : "¿Cuándo fue Autorizado?"}
-          type="date"
           max={TODAY}
           value={evaluationDate}
-          onChange={(e) => setEvaluationDate(e.target.value)}
+          onChange={setEvaluationDate}
         />
         <Input
           label="D.N.I."
@@ -281,13 +279,12 @@ export function StudentFormDialog({ open, student, orientadores, onClose, onSave
           value={dni}
           onChange={(e) => handleDniChange(e.target.value)}
         />
-        <Input
+        <DatePicker
           label="Fecha de Nacimiento"
-          type="date"
           max={TODAY}
           min={MIN_BIRTH_DATE}
           value={birthDate}
-          onChange={(e) => setBirthDate(e.target.value)}
+          onChange={setBirthDate}
         />
         {!isGym && (
           <Select label="Orientador" value={orientadorId} onChange={(e) => setOrientadorId(e.target.value)}>
