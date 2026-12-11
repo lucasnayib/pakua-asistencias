@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireItineranciaAccess } from "@/lib/itinerancia-access";
 import { isItineranciasOpen, isItineranciasSchool, itineranciaRequiresLocation } from "@/lib/itinerancias";
+import { toArgentinaISODate } from "@/lib/time";
 
 export async function GET(request: NextRequest) {
   const adminId = request.nextUrl.searchParams.get("adminId");
@@ -20,11 +21,17 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Itinerancias no está disponible ahora" }, { status: 404 });
   }
 
+  // Fecha de Argentina, no la del huso horario del server (típicamente UTC en producción) — mismo
+  // criterio que el resto de las fechas sensibles a zona horaria en Itinerancias.
+  const today = toArgentinaISODate(new Date());
+
   const [activities, students] = await Promise.all([
     prisma.itineranciaActivity.findMany({
       // period: null = todavía no se archivó (ver cierre de período) — una vez cerrada, deja
       // de mostrarse acá; el detalle sigue intacto en el panel admin ("Itinerancias anteriores").
-      where: { adminId, period: null },
+      // date >= hoy: una actividad ya pasada no tiene sentido ofrecerla para inscribirse, aunque
+      // el período todavía no se haya cerrado a mano.
+      where: { adminId, period: null, date: { gte: today } },
       include: {
         studentRegistrations: { select: { studentId: true } },
       },

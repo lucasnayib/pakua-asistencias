@@ -4,8 +4,8 @@ import { requireAdmin } from "@/lib/auth";
 import { requireItineranciaAdminAccess } from "@/lib/itinerancias";
 import { buildStudentsExcelBuffer } from "@/lib/export/students-excel";
 import { buildItineranciaPlanillaPdfBuffer } from "@/lib/export/itinerancia-planilla-pdf";
-import { buildItineranciaCompensatorioExcelBuffer } from "@/lib/export/itinerancia-compensatorio-excel";
-import { buildItineranciaCursoExcelBuffer } from "@/lib/export/itinerancia-curso-excel";
+import { buildItineranciaCompensatorioPdfBuffer } from "@/lib/export/itinerancia-compensatorio-pdf";
+import { buildItineranciaCursoPdfBuffer } from "@/lib/export/itinerancia-curso-pdf";
 import { planillaFormatForCategory } from "@/lib/itinerancia-planilla";
 import { logChange } from "@/lib/audit";
 import { slugify } from "@/lib/slug";
@@ -68,10 +68,8 @@ export async function GET(request: NextRequest, { params }: Params) {
 
   const format = request.nextUrl.searchParams.get("format");
   const isPlanilla = format === "planilla";
-  // Qué plantilla de planilla le corresponde a esta actividad según su categoría — ver
-  // src/lib/itinerancia-planilla.ts. Evaluación sigue con la grilla PDF de siempre;
-  // Compensatorios/Seminario tienen su propia tabla PDF; Curso/Clases Especiales usan una
-  // plantilla Excel en vez de PDF.
+  // Qué planilla PDF le corresponde a esta actividad según su categoría — ver
+  // src/lib/itinerancia-planilla.ts.
   const planillaFormat = planillaFormatForCategory(activity.category);
 
   // El Excel "roster" sigue listando a todos los inscriptos (sirve como control de quién se
@@ -90,21 +88,22 @@ export async function GET(request: NextRequest, { params }: Params) {
     buffer = await buildStudentsExcelBuffer(rows, []);
     filename = `itinerancia_${slugify(activity.title)}.xlsx`;
     contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-  } else if (planillaFormat === "xlsx-curso") {
-    buffer = await buildItineranciaCursoExcelBuffer(rows, activity.date, activity.title, activity.maestroItinerante);
-    filename = `planilla_${slugify(activity.title)}.xlsx`;
-    contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-  } else if (planillaFormat === "xlsx-compensatorio") {
+  } else if (planillaFormat === "pdf-curso") {
     const title = `ASISTENCIAS DE ${(CATEGORY_LABELS[activity.category] ?? activity.category).toUpperCase()}`;
-    buffer = await buildItineranciaCompensatorioExcelBuffer(
+    buffer = buildItineranciaCursoPdfBuffer(rows, activity.date, title, activity.title, activity.maestroItinerante);
+    filename = `planilla_curso-${slugify(activity.title)}.pdf`;
+    contentType = "application/pdf";
+  } else if (planillaFormat === "pdf-compensatorio") {
+    const title = `ASISTENCIAS DE ${(CATEGORY_LABELS[activity.category] ?? activity.category).toUpperCase()}`;
+    buffer = buildItineranciaCompensatorioPdfBuffer(
       rows,
       activity.date,
       title,
       activity.title,
       activity.maestroItinerante
     );
-    filename = `planilla_${slugify(activity.title)}.xlsx`;
-    contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    filename = `planilla_compensatorio-${slugify(activity.title)}.pdf`;
+    contentType = "application/pdf";
   } else {
     buffer = await buildItineranciaPlanillaPdfBuffer(rows, activity.date);
     filename = `planilla_${slugify(activity.title)}.pdf`;

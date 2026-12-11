@@ -4,13 +4,13 @@
  * importa nada de servidor (igual que itinerancia-period.ts) para poder usarse también desde
  * componentes cliente.
  */
-export type PlanillaFormat = "pdf-evaluacion" | "xlsx-compensatorio" | "xlsx-curso";
+export type PlanillaFormat = "pdf-evaluacion" | "pdf-compensatorio" | "pdf-curso";
 
 export function planillaFormatForCategory(category: string): PlanillaFormat {
-  if (category === "CURSO" || category === "CLASES_ESPECIALES") return "xlsx-curso";
+  if (category === "CURSO" || category === "CLASES_ESPECIALES") return "pdf-curso";
   if (category === "EVALUACION") return "pdf-evaluacion";
   // SEMINARIO y COMPENSATORIOS comparten la misma planilla.
-  return "xlsx-compensatorio";
+  return "pdf-compensatorio";
 }
 
 /** "Cuerpo a Cuerpo 2" → nombre "Cuerpo a Cuerpo", nivel "2" — separa el número de nivel al

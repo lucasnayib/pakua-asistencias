@@ -7,6 +7,7 @@ import { getSession } from "@/lib/auth";
 import { GoToAttendanceLink } from "@/components/admin/GoToAttendanceLink";
 import { getLedgerRows } from "@/lib/aranceles-server";
 import { calcularKpis, currentMonth, formatMoney } from "@/lib/aranceles-calc";
+import { esSoloGym } from "@/lib/validations";
 
 export default async function AdminDashboardPage() {
   const session = await getSession();
@@ -23,9 +24,12 @@ export default async function AdminDashboardPage() {
   // currentMonth() en aranceles-calc.ts.
   const monthDay = toArgentinaISODate(new Date()).slice(5); // "MM-DD"
 
-  const [studentsCount, schedulesCount, todayAttendanceCount, todaySchedules, admin, ledgerRows, birthdayStudents] =
+  const [activeStudents, schedulesCount, todayAttendanceCount, todaySchedules, admin, ledgerRows, birthdayStudents] =
     await Promise.all([
-      prisma.student.count({ where: { active: true, adminId: session.adminId } }),
+      prisma.student.findMany({
+        where: { active: true, adminId: session.adminId },
+        select: { formaciones: { select: { formacion: true } } },
+      }),
       prisma.schedule.count({ where: { adminId: session.adminId } }),
       prisma.attendance.count({ where: { date: today, schedule: { adminId: session.adminId } } }),
       prisma.schedule.findMany({
@@ -45,13 +49,20 @@ export default async function AdminDashboardPage() {
 
   const upcomingSchedules = todaySchedules.filter((s) => s.endTime > shortNow);
 
+  // Separa a los alumnos de "solo gym" (sin ninguna maestría/formación marcial) del resto, que
+  // practican alguna maestría — mismo criterio que esSoloGym ya usa en el resto de la app.
+  const gymStudentsCount = activeStudents.filter((s) => esSoloGym(s.formaciones.map((f) => f.formacion))).length;
+  const maestriasStudentsCount = activeStudents.length - gymStudentsCount;
+
   // "Ingresos del mes" sale de las mismas filas de caja que la pestaña Resumen de Aranceles
   // (getLedgerRows): cada entrega de cuota cuenta en el mes en que se cobró, así los dos
   // números siempre coinciden.
   const ingresosDelMes = calcularKpis(ledgerRows).ingresosTotales;
 
   const stats: { label: string; value: string | number; icon: SidebarIconName }[] = [
-    { label: "Alumnos activos", value: studentsCount, icon: "users" },
+    { label: "Alumnos", value: maestriasStudentsCount, icon: "users" },
+    // Si la escuela no tiene alumnos de gimnasio, no tiene sentido mostrar el recuadro en 0.
+    ...(gymStudentsCount > 0 ? [{ label: "Gimnasio", value: gymStudentsCount, icon: "user-check" as const }] : []),
     { label: "Asistencias registradas hoy", value: todayAttendanceCount, icon: "clipboard-check" },
     { label: "Horarios configurados", value: schedulesCount, icon: "clock" },
     { label: "Ingresos del mes", value: formatMoney(ingresosDelMes), icon: "wallet" },
@@ -72,14 +83,14 @@ export default async function AdminDashboardPage() {
         </GoToAttendanceLink>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
         {stats.map((s) => (
           <Card key={s.label} className="flex min-w-0 flex-col gap-3 p-5">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent/10 text-accent">
               <SidebarIcon name={s.icon} className="h-[18px] w-[18px]" />
             </div>
             <div className="min-w-0">
-              <p className="break-words text-xl font-semibold tabular-nums sm:text-2xl">{s.value}</p>
+              <p className="truncate text-xl font-semibold tabular-nums sm:text-2xl">{s.value}</p>
               <p className="text-sm text-muted-foreground">{s.label}</p>
             </div>
           </Card>
